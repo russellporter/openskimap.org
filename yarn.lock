@@ -1678,10 +1678,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"memoize-one@npm:^6.0.0":
-  version: 6.0.0
-  resolution: "memoize-one@npm:6.0.0"
-  checksum: 10/28feaf7e9a870efef1187df110b876ce42deaf86c955f4111d72d23b96e44eed573469316e6ad0d2cc7fa3b1526978215617b126158015f957242c7493babca9
+"memoize-one@npm:^7.0.0":
+  version: 7.0.0
+  resolution: "memoize-one@npm:7.0.0"
+  checksum: 10/91d024561c77cb07bcc3c3c7750d25f6f7d0ed24f55147408e51d6c6cacf711b10651aab3c9ce9476120691d2a4198ee17d32f481ccc403d8536d8bcfcb302d1
   languageName: node
   linkType: hard
 
@@ -1820,7 +1820,7 @@ __metadata:
     chart.js: "npm:^4.6.2"
     maplibre-contour: "npm:^0.2.0"
     maplibre-gl: "npm:^6.20.0"
-    memoize-one: "npm:^6.0.0"
+    memoize-one: "npm:^7.0.0"
     openskidata-format: "npm:^16.0.0"
     prettier: "npm:^3.10.1"
     react: "npm:^19.3.1"

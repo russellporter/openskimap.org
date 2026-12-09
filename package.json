@@ -28,7 +28,7 @@
     "chart.js": "^4.6.2",
     "maplibre-contour": "^0.2.0",
     "maplibre-gl": "^6.20.0",
-    "memoize-one": "^6.0.0",
+    "memoize-one": "^7.0.0",
     "openskidata-format": "^16.0.0",
     "react": "^19.3.1",
     "react-chartjs-2": "^5.3.1",
