@@ -535,7 +535,6 @@ ${track.coordinates.map(([lon, lat]) => `      <trkpt lat="${lat}" lon="${lon}">
           </Box>
         </Box>
       </Box>
-
     </Dialog>
   );
 };

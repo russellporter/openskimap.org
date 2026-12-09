@@ -9,6 +9,10 @@ on:
   check_run:
     types: [completed]
   status:
+  workflow_run:
+    workflows:
+      - "CI"
+    types: [completed]
   workflow_dispatch:
 
 jobs:
@@ -21,7 +25,7 @@ jobs:
       statuses: read
     env:
       GH_TOKEN: ${{ secrets.DEPENDABOT_AUTOMERGE_TOKEN || github.token }}
-      EXPECT_CHECKS: "false"
+      EXPECT_CHECKS: "true"
     steps:
       - name: Merge eligible Dependabot pull requests
         run: |

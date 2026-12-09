@@ -1,0 +1,31 @@
+# Weekly dependency updates, auto-merged by .github/workflows/dependabot-automerge.yml
+# once CI passes. Minor and patch updates are grouped into one PR per ecosystem;
+# major updates get their own PR.
+#
+# `cooldown` makes Dependabot ignore releases until they are a few days old, so a
+# compromised release is usually yanked before we see it. Security advisories
+# bypass the cooldown.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
+    groups:
+      npm-minor-and-patch:
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions-minor-and-patch:
+        update-types: ["minor", "patch"]
