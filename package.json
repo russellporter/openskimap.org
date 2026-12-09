@@ -18,36 +18,36 @@
   "dependencies": {
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
-    "@mui/icons-material": "^9.4.0",
-    "@mui/material": "^9.4.0",
-    "@turf/centroid": "^7.4.0",
-    "@turf/distance": "^7.4.0",
-    "@turf/helpers": "^7.4.0",
-    "@turf/line-slice-along": "^7.4.0",
-    "@turf/nearest-point-on-line": "^7.4.0",
-    "chart.js": "^4.5.1",
-    "maplibre-contour": "^0.1.0",
-    "maplibre-gl": "^6.7.0",
+    "@mui/icons-material": "^9.6.0",
+    "@mui/material": "^9.6.0",
+    "@turf/centroid": "^7.5.1",
+    "@turf/distance": "^7.5.1",
+    "@turf/helpers": "^7.5.1",
+    "@turf/line-slice-along": "^7.5.1",
+    "@turf/nearest-point-on-line": "^7.5.1",
+    "chart.js": "^4.6.2",
+    "maplibre-contour": "^0.2.0",
+    "maplibre-gl": "^6.20.0",
     "memoize-one": "^6.0.0",
     "openskidata-format": "^16.0.0",
-    "react": "^19.2.8",
+    "react": "^19.3.1",
     "react-chartjs-2": "^5.3.1",
-    "react-dom": "^19.2.8",
+    "react-dom": "^19.3.1",
     "throttle-debounce": "^5.0.2"
   },
   "devDependencies": {
     "@types/geojson": "^7946.0.16",
-    "@types/node": "^26.0.0",
-    "@types/react": "^19.2.18",
-    "@types/react-dom": "^19.2.7",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "@types/throttle-debounce": "^5.0.2",
-    "@vitejs/plugin-react": "^6.1.1",
-    "prettier": "^3.9.6",
+    "@vitejs/plugin-react": "^6.3.1",
+    "prettier": "^3.10.1",
     "typescript": "^7.0.2",
-    "vite": "^8.2.4"
+    "vite": "^8.4.1"
   },
   "resolutions": {
-    "@types/react": "^19.2.18"
+    "@types/react": "^19.3.3"
   },
   "engines": {
     "node": "26.x"
