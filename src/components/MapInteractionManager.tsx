@@ -4,6 +4,7 @@ import EventBus from "./EventBus";
 export class MapInteractionManager {
   private map: maplibregl.Map;
   private eventBus: EventBus;
+  private readonly registeredLayers = new Set<string>();
   private interactionsEnabled: boolean = true;
 
   constructor(map: maplibregl.Map, eventBus: EventBus) {
@@ -45,6 +46,9 @@ export class MapInteractionManager {
     let mouseLayerCount = 0;
 
     tappableLayers.forEach((layer) => {
+      // MapLibre keeps delegated listeners across style and weather frame changes.
+      if (this.registeredLayers.has(layer)) return;
+      this.registeredLayers.add(layer);
       this.map.on("click", layer, this._onClickItem);
       this.map.on("mouseenter", layer, () => {
         mouseLayerCount += 1;

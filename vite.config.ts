@@ -50,6 +50,7 @@ export default defineConfig({
   // Development server configuration
   server: {
     port: 8080,
+    proxy: { "/snow/data/": "https://openskimap.org" },
     open: true,
   },
 

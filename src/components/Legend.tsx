@@ -1137,7 +1137,11 @@ export const Legend: React.FunctionComponent<LegendProps> = ({
       <Divider sx={{ my: 3 }} />
 
       <Section ref={slopeOverlaysRef}>
-        <SectionTitle>Slope Overlays</SectionTitle>
+        <SectionTitle>Overlays</SectionTitle>
+        <p>
+          Snowcast shows modelled snow and weather conditions. Select a layer in
+          the Snowcast panel to see its colour scale, time range and sources.
+        </p>
         <Typography sx={{ fontSize: 13, color: "#666", mb: 2 }}>
           Terrain overlays show slope characteristics when enabled in the layers
           menu.

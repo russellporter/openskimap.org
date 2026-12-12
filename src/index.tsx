@@ -1,6 +1,7 @@
 import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
+import { lazy, Suspense } from "react";
 import * as ReactDOM from "react-dom/client";
 import { AboutModal } from "./components/AboutModal";
 import { editMap } from "./components/ExternalURLOpener";
@@ -25,7 +26,10 @@ import { CameraPositionManager } from "./utils/CameraPositionManager";
 import { readGpxFile } from "./utils/TrackParser";
 import "./registerServiceWorker";
 
+const Snowcast = lazy(() => import("./weather/Snowcast"));
+
 function initialize() {
+  const weatherRoot = ReactDOM.createRoot(document.getElementById("snowcast")!);
   const sidebarRoot = ReactDOM.createRoot(document.getElementById("sidebar")!);
   const aboutRoot = ReactDOM.createRoot(
     document.getElementById("about-modal")!,
@@ -204,16 +208,45 @@ function initialize() {
       localStorage.setItem("mapStyle", state.mapStyle);
     }
 
-    if (changes.slopeOverlayOpacity !== undefined) {
-      map.setSlopeOverlayOpacity(state.slopeOverlayOpacity);
-      localStorage.setItem(
-        "slopeOverlayOpacity",
-        String(state.slopeOverlayOpacity),
+    if (
+      changes.snowcast !== undefined ||
+      changes.mapStyleOverlay !== undefined
+    ) {
+      map.setSlopeOverlay(state.snowcast ? null : state.mapStyleOverlay);
+      localStorage.setItem("snowcast", String(state.snowcast));
+      if (!state.snowcast) {
+        const url = new URL(location.href);
+        url.searchParams.delete("snowcast");
+        url.searchParams.delete("snowtime");
+        if (url.href !== location.href)
+          history.replaceState(history.state, "", url);
+      }
+    }
+    if (
+      changes.snowcast !== undefined ||
+      changes.snowcastRequest !== undefined ||
+      changes.isDrawingTrack !== undefined ||
+      changes.selectedObject !== undefined
+    ) {
+      weatherRoot.render(
+        (state.snowcast || state.snowcastRequest) && (
+          <Themed>
+            <Suspense fallback={null}>
+              <Snowcast
+                elevationAt={map.elevationAt}
+                map={map.getMaplibreMap()}
+                store={store}
+                active={state.snowcast}
+                request={state.snowcastRequest}
+                drawing={state.isDrawingTrack}
+                featureOpen={!!state.selectedObject?.showInfo}
+              />
+            </Suspense>
+          </Themed>
+        ),
       );
     }
-
     if (changes.mapStyleOverlay !== undefined) {
-      map.setSlopeOverlay(state.mapStyleOverlay);
       localStorage.setItem(
         "mapStyleOverlay",
         state.mapStyleOverlay ? state.mapStyleOverlay : "null",
@@ -308,7 +341,7 @@ function initialize() {
       changes.layersOpen !== undefined ||
       changes.mapStyle !== undefined ||
       changes.mapStyleOverlay !== undefined ||
-      changes.slopeOverlayOpacity !== undefined ||
+      changes.snowcast !== undefined ||
       changes.tracks !== undefined ||
       changes.sunExposureDate !== undefined ||
       changes.mapFilters !== undefined ||
@@ -321,7 +354,7 @@ function initialize() {
             open={state.layersOpen}
             currentMapStyle={state.mapStyle}
             currentMapStyleOverlay={state.mapStyleOverlay}
-            slopeOverlayOpacity={state.slopeOverlayOpacity}
+            snowcast={state.snowcast}
             tracks={state.tracks}
             sunExposureDate={state.sunExposureDate}
             mapFilters={state.mapFilters}

@@ -85,11 +85,19 @@ export default class StateReducer implements EventBus {
   };
 
   setMapStyleOverlay = (overlay: MapStyleOverlay | null) => {
-    this.update({ mapStyleOverlay: overlay });
+    this.update({
+      mapStyleOverlay: overlay,
+      snowcast: false,
+      snowcastRequest: null,
+    });
   };
 
-  setSlopeOverlayOpacity = (opacity: number) => {
-    this.update({ slopeOverlayOpacity: opacity });
+  requestSnowcast = (point?: [number, number]) => {
+    this.update({ snowcastRequest: { point }, layersOpen: false });
+  };
+
+  setSnowcast = (snowcast: boolean) => {
+    this.update({ snowcast, snowcastRequest: null });
   };
 
   setSunExposureDate = (date: Date) => {

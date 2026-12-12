@@ -18,7 +18,7 @@ import {
 import * as React from "react";
 import { CardHeader } from "./CardHeader";
 import EventBus from "./EventBus";
-import { getWebsiteActions } from "./FeatureActions";
+import { getWebsiteActions, ConditionsAction } from "./FeatureActions";
 import { formattedActivityName, formattedDifficultyName } from "./Formatters";
 import { ScrollableCard } from "./ScrollableCard";
 import { SlopeAspectRose } from "./SlopeAspectRose";
@@ -50,9 +50,10 @@ export const SkiAreaInfo: React.FunctionComponent<SkiAreaPopupProps> = (
         />
       }
       footer={
-        actions.length > 0 ? (
-          <CardActions sx={{ flexWrap: "wrap" }}>{actions}</CardActions>
-        ) : undefined
+        <CardActions sx={{ flexWrap: "wrap" }}>
+          <ConditionsAction feature={props.feature} eventBus={props.eventBus} />
+          {actions}
+        </CardActions>
       }
     >
       <Typography variant="h5" component="h2">

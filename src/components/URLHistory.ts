@@ -32,6 +32,10 @@ export function updateURL(state: URLState) {
   }
 
   const query: string[] = [];
+  const params = new URLSearchParams(location.search);
+  for (const key of ["snowcast", "snowtime"]) {
+    if (params.has(key)) query.push(encodeParameter(key, params.get(key)!));
+  }
   if (state.aboutInfoOpen) query.push("about");
   if (state.legalOpen) query.push("legal");
   if (state.legendOpen) query.push("legend");

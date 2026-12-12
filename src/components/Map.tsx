@@ -61,7 +61,7 @@ export class Map {
   private baseHillshadeExaggeration: Record<string, number> = {};
   private terrainInspectorControl: TerrainInspectorControl | null = null;
   private currentSlopeOverlay: MapStyleOverlay | null = null;
-  private slopeOverlayOpacity = 1;
+
   private slopeRenderer: SlopeTerrainRenderer | null = null;
   private cameraPositionManager: CameraPositionManager;
 
@@ -638,7 +638,7 @@ export class Map {
             type: "raster",
             source: sourceName,
             paint: {
-              "raster-opacity": this.slopeOverlayOpacity,
+              "raster-opacity": 0.3,
             },
           });
         }
@@ -736,6 +736,27 @@ export class Map {
     });
   };
 
+  // Read the unexaggerated DEM, including when the map is in 2D.
+  elevationAt = async (lng: number, lat: number) => {
+    const zoom = 12;
+    const point = maplibregl.MercatorCoordinate.fromLngLat([lng, lat]);
+    const x = point.x * 2 ** zoom,
+      y = point.y * 2 ** zoom;
+    const tile = await this.demSource.getDemTile(
+      zoom,
+      Math.floor(x),
+      Math.floor(y),
+    );
+    const height =
+      tile.data[
+        Math.floor((y % 1) * tile.height) * tile.width +
+          Math.floor((x % 1) * tile.width)
+      ];
+    return Number.isFinite(height) && height > -10000
+      ? Math.round(height)
+      : undefined;
+  };
+
   getCenter = () => {
     return this.map.getCenter();
   };
@@ -799,19 +820,6 @@ export class Map {
 
   getCurrentSlopeOverlay = (): MapStyleOverlay | null => {
     return this.currentSlopeOverlay;
-  };
-
-  setSlopeOverlayOpacity = (opacity: number) => {
-    this.slopeOverlayOpacity = opacity;
-    this.waitForMapLoaded(() => {
-      if (this.map.getLayer("slope-terrain-overlay")) {
-        this.map.setPaintProperty(
-          "slope-terrain-overlay",
-          "raster-opacity",
-          opacity,
-        );
-      }
-    });
   };
 
   setSunExposureDate = (date: Date) => {

@@ -18,7 +18,7 @@ import * as React from "react";
 import { Badge } from "./Badge";
 import { CardHeader } from "./CardHeader";
 import EventBus from "./EventBus";
-import { getWebsiteActions } from "./FeatureActions";
+import { getWebsiteActions, ConditionsAction } from "./FeatureActions";
 import { ScrollableCard } from "./ScrollableCard";
 import { SourceSummary } from "./SourceSummary";
 import { formattedSlope } from "./utils/formattedSlope";
@@ -61,9 +61,10 @@ export const SkiRunInfo: React.FunctionComponent<Props> = (props) => {
         />
       }
       footer={
-        actions.length > 0 ? (
-          <CardActions sx={{ flexWrap: "wrap" }}>{actions}</CardActions>
-        ) : undefined
+        <CardActions sx={{ flexWrap: "wrap" }}>
+          <ConditionsAction feature={props.feature} eventBus={props.eventBus} />
+          {actions}
+        </CardActions>
       }
     >
       <Typography gutterBottom variant="h5" component="h2">

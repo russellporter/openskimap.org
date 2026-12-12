@@ -34,7 +34,7 @@ export interface LayersModalProps {
   eventBus: EventBus;
   currentMapStyle: MapStyle;
   currentMapStyleOverlay: MapStyleOverlay | null;
-  slopeOverlayOpacity: number;
+  snowcast: boolean;
   tracks: Track[];
   sunExposureDate: Date;
   mapFilters: MapFilters;
@@ -52,11 +52,11 @@ export const LayersModal: React.FunctionComponent<LayersModalProps> = (
     props.eventBus.setMapStyle(newStyle);
   };
 
-  const handleSlopeOverlayChange = (
-    event: React.ChangeEvent<HTMLInputElement>,
-  ) => {
+  const handleOverlayChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const value = event.target.value;
-    if (value === "none") {
+    if (value === "snowcast") {
+      props.eventBus.requestSnowcast();
+    } else if (value === "none") {
       props.eventBus.setMapStyleOverlay(null);
     } else {
       props.eventBus.setMapStyleOverlay(value as MapStyleOverlay);
@@ -318,7 +318,7 @@ ${track.coordinates.map(([lon, lat]) => `      <trkpt lat="${lat}" lon="${lon}">
             </Box>
           </Box>
 
-          {/* Right column: Base Map + Slope Overlays */}
+          {/* Right column: Base Map + Overlays */}
           <Box>
             <Box>
               <Typography variant="subtitle1" sx={{ mb: 2 }}>
@@ -352,7 +352,7 @@ ${track.coordinates.map(([lon, lat]) => `      <trkpt lat="${lat}" lon="${lon}">
                 }}
               >
                 <Typography variant="subtitle1">
-                  Slope Overlays{" "}
+                  Overlays{" "}
                   <Typography
                     component="span"
                     variant="caption"
@@ -369,8 +369,12 @@ ${track.coordinates.map(([lon, lat]) => `      <trkpt lat="${lat}" lon="${lon}">
                 </Button>
               </Box>
               <RadioGroup
-                value={props.currentMapStyleOverlay || "none"}
-                onChange={handleSlopeOverlayChange}
+                value={
+                  props.snowcast
+                    ? "snowcast"
+                    : props.currentMapStyleOverlay || "none"
+                }
+                onChange={handleOverlayChange}
                 sx={{ pl: 1 }}
               >
                 <FormControlLabel
@@ -392,46 +396,43 @@ ${track.coordinates.map(([lon, lat]) => `      <trkpt lat="${lat}" lon="${lon}">
                     />
                   );
                 })}
+                <FormControlLabel
+                  value="snowcast"
+                  control={<Radio />}
+                  label={
+                    <Box sx={{ py: 0.5 }}>
+                      <Typography sx={{ fontWeight: 600 }}>Snowcast</Typography>
+                      <Typography variant="body2" color="text.secondary">
+                        Snow conditions and weather forecasts
+                      </Typography>
+                    </Box>
+                  }
+                />
               </RadioGroup>
 
-              {props.currentMapStyleOverlay === MapStyleOverlay.SunExposure && (
-                <Box sx={{ mt: 2, pl: 4 }}>
-                  <TextField
-                    type="date"
-                    label="Date for sun calculation"
-                    value={props.sunExposureDate.toISOString().split("T")[0]}
-                    onChange={(e) => {
-                      const newDate = new Date(e.target.value);
-                      if (!isNaN(newDate.getTime())) {
-                        props.eventBus.setSunExposureDate(newDate);
-                      }
-                    }}
-                    slotProps={{
-                      inputLabel: { shrink: true },
-                    }}
-                    size="small"
-                    fullWidth
-                    sx={{ maxWidth: 200 }}
-                  />
-                </Box>
-              )}
-
-              <Box sx={{ mt: 2, pl: 1 }}>
-                <FormLabel component="legend">Overlay Opacity</FormLabel>
-                <Box sx={{ mx: 1 }}>
-                  <Slider
-                    value={props.slopeOverlayOpacity}
-                    min={0}
-                    max={1}
-                    step={0.01}
-                    valueLabelDisplay="auto"
-                    valueLabelFormat={(value) => `${Math.round(value * 100)}%`}
-                    onChange={(_, value) =>
-                      props.eventBus.setSlopeOverlayOpacity(value as number)
-                    }
-                  />
-                </Box>
-              </Box>
+              {!props.snowcast &&
+                props.currentMapStyleOverlay ===
+                  MapStyleOverlay.SunExposure && (
+                  <Box sx={{ mt: 2, pl: 4 }}>
+                    <TextField
+                      type="date"
+                      label="Date for sun calculation"
+                      value={props.sunExposureDate.toISOString().split("T")[0]}
+                      onChange={(e) => {
+                        const newDate = new Date(e.target.value);
+                        if (!isNaN(newDate.getTime())) {
+                          props.eventBus.setSunExposureDate(newDate);
+                        }
+                      }}
+                      slotProps={{
+                        inputLabel: { shrink: true },
+                      }}
+                      size="small"
+                      fullWidth
+                      sx={{ maxWidth: 200 }}
+                    />
+                  </Box>
+                )}
             </Box>
           </Box>
         </Box>
