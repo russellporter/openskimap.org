@@ -368,9 +368,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@maplibre/maplibre-gl-style-spec@npm:^26.11.0":
-  version: 26.11.0
-  resolution: "@maplibre/maplibre-gl-style-spec@npm:26.11.0"
+"@maplibre/maplibre-gl-style-spec@npm:^27.0.0":
+  version: 27.1.0
+  resolution: "@maplibre/maplibre-gl-style-spec@npm:27.1.0"
   dependencies:
     "@mapbox/jsonlint-lines-primitives": "npm:^2.0.3"
     "@mapbox/unitbezier": "npm:^1.0.0"
@@ -382,11 +382,11 @@ __metadata:
     gl-style-format: dist/gl-style-format.mjs
     gl-style-migrate: dist/gl-style-migrate.mjs
     gl-style-validate: dist/gl-style-validate.mjs
-  checksum: 10/67eb8ec66ef8dc16d375d7f38e94761010fd5767c565143713acd12904ac90a862d61f88a64dca225f24f84cc6ac6c11707f6bf11884138a4b2cb01ff51c365a
+  checksum: 10/08a213598b0232e395bae98da559312bdeca4283667912c666eaf80c4a846b33ced392af98975c106ff96ec7b36f032b3489bc59dfb0faf2889a88bd90d10742
   languageName: node
   linkType: hard
 
-"@maplibre/mlt@npm:^1.3.0":
+"@maplibre/mlt@npm:^1.4.0":
   version: 1.4.0
   resolution: "@maplibre/mlt@npm:1.4.0"
   dependencies:
@@ -1229,12 +1229,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"chart.js@npm:^4.6.2":
-  version: 4.6.2
-  resolution: "chart.js@npm:4.6.2"
+"chart.js@npm:^4.6.3":
+  version: 4.6.3
+  resolution: "chart.js@npm:4.6.3"
   dependencies:
     "@kurkle/color": "npm:^0.6.6"
-  checksum: 10/366b7a0aa967c4036b26e5d9878efaae52bad9676dcf79431bfdc1d515308fa10eb1f33640c58dbc7cd068a9ffc8594afe5b7b84893a0d5c360d9dbc30d7c94f
+  checksum: 10/10b3fb083a326a902ca25c5187c76dd2a3e78f368c86de50f3fed483de1acecd7e8d02b8f04a32cebd4048fbe15328592c724bfdc102fc16cb36ee7567e263f2
   languageName: node
   linkType: hard
 
@@ -1651,17 +1651,17 @@ __metadata:
   languageName: node
   linkType: hard
 
-"maplibre-gl@npm:^6.20.0":
-  version: 6.20.0
-  resolution: "maplibre-gl@npm:6.20.0"
+"maplibre-gl@npm:^6.21.0":
+  version: 6.21.0
+  resolution: "maplibre-gl@npm:6.21.0"
   dependencies:
     "@mapbox/point-geometry": "npm:^1.1.0"
     "@mapbox/tiny-sdf": "npm:^2.3.0"
     "@mapbox/unitbezier": "npm:^1.0.0"
     "@mapbox/vector-tile": "npm:^3.0.0"
     "@maplibre/geojson-vt": "npm:^7.0.1"
-    "@maplibre/maplibre-gl-style-spec": "npm:^26.11.0"
-    "@maplibre/mlt": "npm:^1.3.0"
+    "@maplibre/maplibre-gl-style-spec": "npm:^27.0.0"
+    "@maplibre/mlt": "npm:^1.4.0"
     "@maplibre/vt-pbf": "npm:^4.3.3"
     "@types/geojson": "npm:^7946.0.16"
     bidi-js: "npm:^1.1.0"
@@ -1669,12 +1669,12 @@ __metadata:
     gl-matrix: "npm:^3.4.4"
     kdbush: "npm:^4.1.0"
     murmurhash-js: "npm:^1.0.0"
-    pbf: "npm:^5.2.0"
+    pbf: "npm:^5.2.1"
     potpack: "npm:^2.1.0"
     quickselect: "npm:^3.0.0"
     tinyqueue: "npm:^3.0.0"
     zustand: "npm:^5.1.0"
-  checksum: 10/58746131d29709944b82374840167728593bec364bf49f9ca91dae70316b1894711fadbd7cccd0f2a88c5941cabb0b2e92b49d9c256b5deaac93f11a86b4d423
+  checksum: 10/81ff5d890ba8b77a9554ecbad3c0f1db5135f49a7cd58af4d98a518d9e0ec0e42970894da669fa8f140dfe730d655a0d3ece7c9baeb0d2f72f150b780814ec0c
   languageName: node
   linkType: hard
 
@@ -1817,12 +1817,12 @@ __metadata:
     "@types/react-dom": "npm:^19.3.0"
     "@types/throttle-debounce": "npm:^5.0.2"
     "@vitejs/plugin-react": "npm:^6.3.1"
-    chart.js: "npm:^4.6.2"
+    chart.js: "npm:^4.6.3"
     maplibre-contour: "npm:^0.2.0"
-    maplibre-gl: "npm:^6.20.0"
+    maplibre-gl: "npm:^6.21.0"
     memoize-one: "npm:^7.0.0"
     openskidata-format: "npm:^16.0.0"
-    prettier: "npm:^3.10.1"
+    prettier: "npm:^3.10.2"
     react: "npm:^19.3.1"
     react-chartjs-2: "npm:^5.3.1"
     react-dom: "npm:^19.3.1"
@@ -1878,7 +1878,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"pbf@npm:^5.2.0":
+"pbf@npm:^5.2.1":
   version: 5.2.1
   resolution: "pbf@npm:5.2.1"
   dependencies:
@@ -1930,12 +1930,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"prettier@npm:^3.10.1":
-  version: 3.10.1
-  resolution: "prettier@npm:3.10.1"
+"prettier@npm:^3.10.2":
+  version: 3.10.2
+  resolution: "prettier@npm:3.10.2"
   bin:
     prettier: bin/prettier.cjs
-  checksum: 10/ab4fc7bbee5823eb99200f89172e1dc360a8225facc19db336f30aa4e089bd8576f141ca8e129ce6ce850f1d7beb4d6e8b7630c2522b3b2fdc62330114f828b2
+  checksum: 10/c8fcdb1d94dcbd1c1b5a3b78b4a40ddc7b449b67859210e1b4ee4892bb50d328842f6b917ae63592bb98fb1e53a067ab27eeb77ef740e807546c00508b312111
   languageName: node
   linkType: hard
 
