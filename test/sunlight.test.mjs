@@ -4,6 +4,7 @@ import {
   changeSunlightDate,
   daysInUtcMonth,
   solarDay,
+  solarDayAt,
   utcDayOfYear,
 } from "../src/components/utils/Sunlight.ts";
 
@@ -156,6 +157,63 @@ test("uses apparent solar time when the resort time zone is unavailable", () => 
   assert.ok(day.at(720).altitude > day.at(721).altitude);
   assert.equal(day.at(720).azimuth, 180);
   assert.equal(day.crossings[0].minute + day.crossings[1].minute, 1440);
+});
+
+test("keeps the same summer solar noon when switching to device time and back", () => {
+  const [latitude, longitude, timeZone] = mountain;
+  const solar = solarDay(new Date("2024-06-21"), latitude, longitude, null);
+  const instant = solar.instantAt(720);
+  const device = solarDayAt(instant, latitude, longitude, timeZone);
+  const deviceMinute = device.minuteAt(instant);
+  assert.equal(device.date.toISOString(), "2024-06-21T00:00:00.000Z");
+  assert.ok(Math.abs(deviceMinute - (13 * 60 + 8)) < 1);
+  assert.equal(device.format(deviceMinute).zone, "PDT");
+  assert.ok(
+    Math.abs(device.at(deviceMinute).altitude - solar.at(720).altitude) <
+      0.00001,
+  );
+  assert.ok(
+    Math.abs(device.at(deviceMinute).azimuth - solar.at(720).azimuth) < 0.00001,
+  );
+
+  const deviceInstant = device.instantAt(deviceMinute);
+  const restored = solarDayAt(deviceInstant, latitude, longitude, null);
+  assert.equal(restored.date.getTime(), solar.date.getTime());
+  assert.equal(restored.minuteAt(deviceInstant), 720);
+});
+
+test("converts the date across device midnight at the end of the saved year", () => {
+  const [latitude, longitude, timeZone] = mountain;
+  const solar = solarDay(new Date("2024-12-31"), latitude, longitude, null);
+  const instant = solar.instantAt(1439);
+  const device = solarDayAt(instant, latitude, longitude, timeZone);
+  const deviceMinute = device.minuteAt(instant);
+  assert.equal(device.date.toISOString(), "2025-01-01T00:00:00.000Z");
+  assert.ok(deviceMinute > 0 && deviceMinute < 15);
+  assert.equal(device.format(deviceMinute).zone, "PST");
+
+  const deviceInstant = device.instantAt(deviceMinute);
+  const restored = solarDayAt(deviceInstant, latitude, longitude, null);
+  assert.equal(restored.date.toISOString(), "2024-12-31T00:00:00.000Z");
+  assert.equal(restored.minuteAt(deviceInstant), 1439);
+});
+
+test("preserves elapsed time when switching between references around DST transitions", () => {
+  const [latitude, longitude, timeZone] = mountain;
+  for (const [date, minutes] of [
+    ["2024-03-10", [119, 120]],
+    ["2024-11-03", [75, 135]],
+  ]) {
+    const device = solarDay(new Date(date), ...mountain);
+    for (const minute of minutes) {
+      const instant = device.instantAt(minute);
+      const solar = solarDayAt(instant, latitude, longitude, null);
+      const solarInstant = solar.instantAt(solar.minuteAt(instant));
+      const restored = solarDayAt(solarInstant, latitude, longitude, timeZone);
+      assert.equal(restored.date.getTime(), device.date.getTime());
+      assert.equal(restored.minuteAt(solarInstant), minute);
+    }
+  }
 });
 
 test("represents polar day and night without sunrise or sunset", () => {

@@ -93,17 +93,45 @@ export class Map {
           this.map.setPaintProperty("hillshade", key, paint[key]);
       }
     }
+    // Reuse the installed mask while the sun stays within tolerance of the
+    // direction it was actually rendered for (not the previous request, so
+    // small steps can't accumulate drift).
+    if (this.shadowMaskMatches()) {
+      clearTimeout(this.shadowTimer);
+      this.shadowTimer = undefined;
+      return;
+    }
     // Keep scrubbing cheap. Only ray trace after the user settles on a time.
-    if (this.map.getLayer(this.shadowLayer))
-      this.map.removeLayer(this.shadowLayer);
-    if (this.map.getSource(this.shadowLayer))
-      this.map.removeSource(this.shadowLayer);
+    this.removeShadows();
     clearTimeout(this.shadowTimer);
     this.shadowTimer = window.setTimeout(() => {
       this.shadowTimer = undefined;
       this.restoreShadows();
     }, 220);
   };
+
+  private installedShadow: { azimuth: number; altitude: number } | null = null;
+  private static readonly SHADOW_TOLERANCE_DEG = 0.1;
+
+  private removeShadows() {
+    this.installedShadow = null;
+    if (!this.map.getSource(this.shadowLayer)) return;
+    if (this.map.getLayer(this.shadowLayer))
+      this.map.removeLayer(this.shadowLayer);
+    this.map.removeSource(this.shadowLayer);
+  }
+
+  private shadowMaskMatches(): boolean {
+    const installed = this.installedShadow;
+    // Ignore stale records after a style reload.
+    if (!installed || !this.map.getSource(this.shadowLayer)) return false;
+    const { azimuth, altitude } = this.sunPosition;
+    if (altitude < 0.01) return false;
+    const dAz = Math.abs(((azimuth - installed.azimuth + 540) % 360) - 180);
+    const dAlt = Math.abs(altitude - installed.altitude);
+    const tol = Map.SHADOW_TOLERANCE_DEG;
+    return dAz <= tol && dAlt <= tol;
+  }
 
   private restoreShadows = () => {
     const { azimuth, altitude } = this.sunPosition;
@@ -112,10 +140,14 @@ export class Map {
       this.currentSlopeOverlay !== "sunlight" ||
       this.shadowTimer !== undefined ||
       altitude < 0.01 ||
-      !this.slopeRenderer?.checkSupport() ||
-      this.map.getSource(id)
+      !this.slopeRenderer?.checkSupport()
     )
       return;
+    if (this.map.getSource(id)) {
+      if (this.shadowMaskMatches()) return;
+      // Stale or unrecorded source (e.g. survived a style reload): replace it.
+      this.removeShadows();
+    }
     const layers = this.map.getStyle()?.layers;
     const index = layers?.findIndex((layer) => layer.id === "hillshade") ?? -1;
     if (!layers || index < 0) return;
@@ -136,6 +168,10 @@ export class Map {
       },
       layers[index + 1]?.id,
     );
+    this.installedShadow = {
+      azimuth: Number(azimuth.toFixed(3)),
+      altitude: Number(altitude.toFixed(3)),
+    };
   };
 
   private slopeRenderer: SlopeTerrainRenderer | null = null;
@@ -690,7 +726,23 @@ export class Map {
           const base = baseStyle.layers.findIndex(
             (layer) => layer.id === "satellite" || layer.id === "park",
           );
-          baseStyle.layers.splice(base + 1, 0, {
+          // Without an anchor, sit below the first foreground layer (never
+          // index 0, which would put hillshade under imagery).
+          let hillshadeIndex = base + 1;
+          if (base < 0) {
+            const foreground = baseStyle.layers.findIndex((layer) =>
+              [
+                "line",
+                "symbol",
+                "circle",
+                "fill-extrusion",
+                "heatmap",
+              ].includes(layer.type),
+            );
+            hillshadeIndex =
+              foreground >= 0 ? foreground : baseStyle.layers.length;
+          }
+          baseStyle.layers.splice(hillshadeIndex, 0, {
             id: "hillshade",
             type: "hillshade",
             source: "hillshade",
@@ -904,6 +956,10 @@ export class Map {
         return;
       }
 
+      // Drop the shadow layer/source now, before the style reload completes.
+      if (this.currentSlopeOverlay === "sunlight" && overlay !== "sunlight") {
+        this.removeShadows();
+      }
       this.currentSlopeOverlay = overlay;
       clearTimeout(this.shadowTimer);
       this.shadowTimer = undefined;

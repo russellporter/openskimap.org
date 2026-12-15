@@ -347,6 +347,9 @@ export class SlopeTerrainRenderer {
 
         // Try high-resolution first, with different valid ranges based on padding type
         bool foundHeight = false;
+        // True when the fine DEM covers this position but has no data (a gap,
+        // e.g. a missing neighbor tile). Coarse terrain may fill in here.
+        bool fineGap = false;
 
         if (u_style == 3) {
           // Extended padding: 3x3 grid, valid range is [0, 1] (entire texture)
@@ -354,7 +357,11 @@ export class SlopeTerrainRenderer {
           if (checkPos.x >= 0.0 && checkPos.x <= 1.0 &&
               checkPos.y >= 0.0 && checkPos.y <= 1.0) {
             terrainHeight = texture(u_texture, checkPos).r;
-            foundHeight = true;
+            if (terrainHeight < -9999.0) {
+              fineGap = true;
+            } else {
+              foundHeight = true;
+            }
           }
         } else {
           // Minimal padding: 3 pixel border beyond center tile
@@ -369,7 +376,9 @@ export class SlopeTerrainRenderer {
 
         // Fall back to low-res if high-res not available or for distant terrain
         if (!foundHeight && u_style == 3) {
-          if (instant) stepMeters = 250.0;
+          // Only coarsen the step when leaving the fine DEM, not across a
+          // fine gap, so detailed spacing resumes on the far side.
+          if (instant && !fineGap) stepMeters = 250.0;
           // Transform from high-res tile coordinates to low-res tile coordinates
           // Both textures use extended padding (3x3 grid) for sun exposure
           // Convert from 3x3 grid coords to single tile coords, then to low-res 3x3 coords
@@ -384,15 +393,18 @@ export class SlopeTerrainRenderer {
               lowResGridPos.y >= 0.0 && lowResGridPos.y <= 1.0) {
             terrainHeight = texture(u_lowResTexture, lowResGridPos).r;
             foundHeight = true;
+          } else if (fineGap) {
+            terrainHeight = -10000.0;
           }
         }
 
-        // If we can't sample from either texture, stop ray casting
-        if (!foundHeight) {
+        // If we can't sample from either texture, stop ray casting.
+        // A fine gap with no coarse coverage is just skipped.
+        if (!foundHeight && !fineGap) {
           break;
         }
 
-        // Skip invalid data
+        // Skip invalid data (never treated as an occluder)
         if (terrainHeight < -9999.0) {
           continue;
         }

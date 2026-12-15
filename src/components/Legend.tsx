@@ -1172,6 +1172,7 @@ export const Legend: React.FunctionComponent<LegendProps> = ({
 
           <OverlayCard>
             <OverlayTitle>Sun Exposure</OverlayTitle>
+            <LabelSecondary>Daily total</LabelSecondary>
             <GradientBar
               sx={{
                 background:
@@ -1185,6 +1186,19 @@ export const Legend: React.FunctionComponent<LegendProps> = ({
               <LabelSecondary>Moderate</LabelSecondary>
               <LabelSecondary>High</LabelSecondary>
             </GradientLabels>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 1 }}>
+              <Box
+                sx={{
+                  width: 24,
+                  height: 12,
+                  flexShrink: 0,
+                  borderRadius: "2px",
+                  border: "1px solid rgba(0, 0, 0, 0.25)",
+                  background: "rgba(27, 53, 83, 0.42)",
+                }}
+              />
+              <LabelSecondary>Ridge shadow · Time of day</LabelSecondary>
+            </Box>
           </OverlayCard>
 
           <OverlayCard>

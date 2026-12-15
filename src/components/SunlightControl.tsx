@@ -14,7 +14,12 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import type EventBus from "./EventBus";
 import type { Map } from "./Map";
-import { changeSunlightDate, daysInUtcMonth, solarDay } from "./utils/Sunlight";
+import {
+  changeSunlightDate,
+  daysInUtcMonth,
+  solarDay,
+  solarDayAt,
+} from "./utils/Sunlight";
 
 interface Props {
   map: Map;
@@ -25,6 +30,29 @@ interface Props {
 const months = Array.from({ length: 12 }, (_, i) =>
   new Date(2000, i, 1).toLocaleString("en-US", { month: "short" }),
 );
+
+function getTimeZone(clock: string) {
+  return clock === "device"
+    ? Intl.DateTimeFormat().resolvedOptions().timeZone
+    : null;
+}
+
+function sliderRange(
+  { crossings, duration }: ReturnType<typeof solarDay>,
+  full: boolean,
+) {
+  const [sunrise, sunset] = crossings;
+  const canFocus = crossings.length === 2 && sunrise.rising && !sunset.rising;
+  const start =
+    full || !canFocus
+      ? 0
+      : Math.max(0, 60 * Math.floor((sunrise.minute - 60) / 60));
+  const end =
+    full || !canFocus
+      ? duration
+      : Math.min(duration, 60 * Math.ceil((sunset.minute + 60) / 60));
+  return { start, end, canFocus };
+}
 
 function Horizon({ rising }: { rising: boolean }) {
   return (
@@ -66,27 +94,29 @@ export default function SunlightControl({ map, date, eventBus }: Props) {
     eventBus.setSunExposureDate(changeSunlightDate(date, m, d));
   }
   const { lat, lng } = center.wrap();
-  const timeZone =
-    clock === "device"
-      ? Intl.DateTimeFormat().resolvedOptions().timeZone
-      : null;
+  const timeZone = getTimeZone(clock);
   const solar = useMemo(
     () => solarDay(date, lat, lng, timeZone),
     [date, lat, lng, timeZone],
   );
-  const { crossings, duration, format, isDaylight, polarCaption } = solar;
-  const [sunrise, sunset] = crossings;
-  const canFocus = crossings.length === 2 && sunrise.rising && !sunset.rising;
-  const start =
-    full || !canFocus
-      ? 0
-      : Math.max(0, 60 * Math.floor((sunrise.minute - 60) / 60));
-  const end =
-    full || !canFocus
-      ? duration
-      : Math.min(duration, 60 * Math.ceil((sunset.minute + 60) / 60));
+  const { crossings, format, isDaylight, polarCaption } = solar;
+  const { start, end, canFocus } = sliderRange(solar, full);
   const selected = Math.min(end, Math.max(start, minute));
   const current = format(selected);
+
+  function changeClock(nextClock: string) {
+    const instant = solar.instantAt(selected);
+    const next = solarDayAt(instant, lat, lng, getTimeZone(nextClock));
+    const minute = next.minuteAt(instant);
+    const { start, end } = sliderRange(next, full);
+    if (minute < start || minute > end) setFull(true);
+    setMinute(minute);
+    setClock(nextClock);
+    if (next.date.getTime() !== solar.date.getTime()) {
+      eventBus.setSunExposureDate(next.date);
+    }
+  }
+
   const pct = (value: number) =>
     (100 * (value - start)) / Math.max(1, end - start);
   useEffect(() => {
@@ -195,7 +225,7 @@ export default function SunlightControl({ map, date, eventBus }: Props) {
               component="select"
               aria-label="Time reference"
               value={clock}
-              onChange={(e) => setClock(e.target.value)}
+              onChange={(e) => changeClock(e.target.value)}
               sx={{
                 position: "absolute",
                 inset: 0,

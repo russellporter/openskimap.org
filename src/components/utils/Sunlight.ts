@@ -36,6 +36,18 @@ function dateParts(formatter: Intl.DateTimeFormat, instant: number) {
   );
 }
 
+function calendarFormatter(timeZone: string) {
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "numeric",
+    hourCycle: "h23",
+  });
+}
+
 function localMidnight(date: number, formatter: Intl.DateTimeFormat) {
   const midnight = date / minuteMs;
   function clockMinute(utcMinute: number) {
@@ -94,6 +106,34 @@ function solarCoordinates(instant: number) {
   return { equationOfTime, declination };
 }
 
+function solarClockTime(instant: number, longitudeMinutes: number) {
+  return (
+    instant +
+    (solarCoordinates(instant).equationOfTime + longitudeMinutes) * minuteMs
+  );
+}
+
+/** The calendar day containing an instant in the requested time reference. */
+export function solarDayAt(
+  instant: number,
+  latitude: number,
+  longitude: number,
+  timeZone: string | null,
+) {
+  let date: number;
+  if (timeZone) {
+    const { year, month, day } = dateParts(
+      calendarFormatter(timeZone),
+      instant,
+    );
+    date = utcMidnight(+year, +month, +day);
+  } else {
+    const clockTime = Math.round(solarClockTime(instant, 4 * longitude));
+    date = Math.floor(clockTime / dayMs) * dayMs;
+  }
+  return solarDay(new Date(date), latitude, longitude, timeZone);
+}
+
 /** Solar position and daylight events for the saved UTC calendar date. */
 export function solarDay(
   selectedDate: Date,
@@ -106,21 +146,9 @@ export function solarDay(
     selectedDate.getUTCMonth() + 1,
     selectedDate.getUTCDate(),
   );
-  const dateFormatter = timeZone
-    ? new Intl.DateTimeFormat("en-US", {
-        timeZone,
-        year: "numeric",
-        month: "numeric",
-        day: "numeric",
-        hour: "numeric",
-        minute: "numeric",
-        hourCycle: "h23",
-      })
-    : null;
+  const dateFormatter = timeZone ? calendarFormatter(timeZone) : null;
   const longitudeMinutes = 4 * longitude;
-  const start = dateFormatter
-    ? localMidnight(date, dateFormatter)
-    : date - longitudeMinutes * minuteMs;
+  const start = dateFormatter ? localMidnight(date, dateFormatter) : date;
   const duration = dateFormatter
     ? (localMidnight(date + dayMs, dateFormatter) - start) / minuteMs
     : dayMinutes;
@@ -134,15 +162,32 @@ export function solarDay(
   const { sin, cos, asin, atan2 } = Math;
   const sinLatitude = sin(latitude * radians);
   const cosLatitude = cos(latitude * radians);
-  const solarNoon = timeZone ? null : solarCoordinates(start + dayMs / 2);
+
+  function instantAt(minute: number) {
+    const clockTime = start + minute * minuteMs;
+    if (timeZone) return clockTime;
+
+    // The equation of time varies slowly, so successive corrections converge.
+    let instant = clockTime - longitudeMinutes * minuteMs;
+    for (let i = 0; i < 3; i++) {
+      instant += clockTime - solarClockTime(instant, longitudeMinutes);
+    }
+    return instant;
+  }
+
+  function minuteAt(instant: number) {
+    const clockTime = timeZone
+      ? instant
+      : solarClockTime(instant, longitudeMinutes);
+    return (Math.round(clockTime) - start) / minuteMs;
+  }
 
   function at(minute: number) {
-    const instant = start + minute * minuteMs;
-    const { equationOfTime, declination } =
-      solarNoon ?? solarCoordinates(instant);
-    const solarMinute = solarNoon
-      ? minute
-      : instant / minuteMs + equationOfTime + longitudeMinutes;
+    const instant = instantAt(minute);
+    const { equationOfTime, declination } = solarCoordinates(instant);
+    const solarMinute = timeZone
+      ? instant / minuteMs + equationOfTime + longitudeMinutes
+      : minute;
     const hourAngle = ((solarMinute % dayMinutes) / 4 - 180) * radians;
     const sinDeclination = sin(declination);
     const cosDeclination = cos(declination);
@@ -194,5 +239,15 @@ export function solarDay(
       ? "Midnight sun"
       : "Polar night";
 
-  return { duration, crossings, at, format, isDaylight, polarCaption };
+  return {
+    date: new Date(date),
+    duration,
+    crossings,
+    instantAt,
+    minuteAt,
+    at,
+    format,
+    isDaylight,
+    polarCaption,
+  };
 }
