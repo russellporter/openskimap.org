@@ -13,6 +13,10 @@ export type LoadTile = (
   signal: AbortSignal,
 ) => Promise<DemTile>;
 
+function wrapLng(lng: number) {
+  return ((((lng + 180) % 360) + 360) % 360) - 180;
+}
+
 export function linePoints(coordinates: GeoJSON.Position[], spacing: number) {
   const lengths = [0];
   for (let i = 1; i < coordinates.length; i++) {
@@ -36,8 +40,10 @@ export function linePoints(coordinates: GeoJSON.Position[], spacing: number) {
     const fraction = (d - start) / (lengths[segment] - start);
     const [lng, lat] = coordinates[segment - 1];
     const [nextLng, nextLat] = coordinates[segment];
+    // Take the short way round the antimeridian.
+    const deltaLng = ((((nextLng - lng + 180) % 360) + 360) % 360) - 180;
     points.push({
-      lng: lng + fraction * (nextLng - lng),
+      lng: wrapLng(lng + fraction * deltaLng),
       lat: lat + fraction * (nextLat - lat),
       distance: d,
     });
@@ -65,8 +71,9 @@ export function pitchSeries(
   const right = interpolator();
   const length = distances[distances.length - 1];
   return distances.map((d) => {
-    const a = Math.max(0, d - window / 2);
-    const b = Math.min(length, d + window / 2);
+    // Near an end the window slides inward so it keeps its full width.
+    const a = Math.max(0, Math.min(d - window / 2, length - window));
+    const b = Math.min(length, Math.max(d + window / 2, window));
     return (Math.atan2(left(a) - right(b), b - a) * 180) / Math.PI;
   });
 }
@@ -103,7 +110,8 @@ async function terrainHeights(
     height = tileSize;
 
   function pixel(x: number, y: number) {
-    const tx = Math.floor(x / width),
+    const worldTiles = 2 ** zoom;
+    const tx = ((Math.floor(x / width) % worldTiles) + worldTiles) % worldTiles,
       ty = Math.floor(y / height);
     const key = `${tx}/${ty}`;
     const tile = tiles.get(key);
@@ -112,7 +120,10 @@ async function terrainHeights(
       return NaN;
     }
     if (tile.width !== width || tile.height !== height) return NaN;
-    const value = tile.data[(y - ty * height) * width + (x - tx * width)];
+    const value =
+      tile.data[
+        (y - ty * height) * width + (x - Math.floor(x / width) * width)
+      ];
     return Number.isFinite(value) && value > -10000 ? value : NaN;
   }
 

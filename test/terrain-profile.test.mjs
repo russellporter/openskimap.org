@@ -91,7 +91,8 @@ test("a plane across tile edges gives the same slope even at the ends", async ()
 
 test("pitch interpolates the heights at both window edges and allows uphill", () => {
   const pitches = pitchSeries([0, 4, 10], [10, 6, 18], 6);
-  close(pitches[0], 45);
+  // The window slides inward at the end so it keeps its full width.
+  close(pitches[0], 0);
   close(pitches[1], (Math.atan(-0.5) * 180) / Math.PI);
   close(pitches[2], (Math.atan(-2) * 180) / Math.PI);
 });
@@ -144,4 +145,31 @@ test("aborting settles the profile even if a tile never responds", async () => {
   const result = terrainSamples(line, () => stalled.promise, controller.signal);
   controller.abort();
   assert.equal(await result, null);
+});
+
+test("a steep first 5 m is measured over a full window, not a clipped one", () => {
+  const pitches = pitchSeries([0, 5, 15], [105, 100, 100], 10);
+  close(pitches[0], (Math.atan2(5, 10) * 180) / Math.PI);
+});
+
+test("a segment across the antimeridian requests tiles on both sides, not the rest of the world", async () => {
+  const { signal } = new AbortController();
+  const requested = new Set();
+  const samples = await terrainSamples(
+    [
+      [179.9999, 60],
+      [-179.9999, 60],
+    ],
+    async (z, x, y) => {
+      requested.add(x);
+      return { width: size, height: size, data: new Float32Array(size * size) };
+    },
+    signal,
+  );
+  assert.ok(samples);
+  assert.ok(samples.every((s) => s.elevation === 0));
+  assert.deepEqual(
+    [...requested].sort((a, b) => a - b),
+    [0, 2 ** 14 - 1],
+  );
 });

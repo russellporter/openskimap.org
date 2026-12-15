@@ -207,3 +207,27 @@ test("a failed or unavailable refinement silently keeps the profile", async () =
     assert.deepEqual(run.samples, profile(feature(run.id)).samples);
   }
 });
+
+test("a finished refinement keeps the message from a later selection", async () => {
+  const pending = Promise.withResolvers();
+  const { model, click, current } = fixture((run) =>
+    run.id === "a" ? pending.promise : Promise.resolve(null),
+  );
+  await click("a");
+  await model.select("b", false, async () => {
+    throw new Error("missing");
+  });
+  assert.equal(current().message, "Could not load this run. Try again.");
+  pending.resolve(refined);
+  await pending.promise;
+  assert.equal(current().runs[0].detail, "terrain");
+  assert.equal(current().message, "Could not load this run. Try again.");
+});
+
+test("the stored drop does not change when samples are refined", async () => {
+  const { click, current } = fixture(async () => refined);
+  await click("a");
+  await new Promise((r) => setImmediate(r));
+  assert.equal(current().runs[0].detail, "terrain");
+  assert.equal(current().runs[0].drop, 15);
+});

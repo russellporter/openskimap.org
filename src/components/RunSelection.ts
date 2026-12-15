@@ -10,6 +10,7 @@ export interface ComparedRun {
   resort: string;
   geometry: GeoJSON.LineString;
   distance: number;
+  drop: number;
   detail: "profile" | "terrain";
   samples: { distance: number; elevation: number; pitch: number }[];
   color: string;
@@ -52,6 +53,7 @@ export function profile({
       .join(", "),
     geometry,
     distance: length,
+    drop: heights[0] - heights[last],
     detail: "profile",
     samples: heights.map((elevation, i) => {
       // Pitch is the downhill angle over each horizontal profile interval.
@@ -81,6 +83,7 @@ export class RunSelection {
   private refinements = new Map<string, AbortController>();
   private focusId: string | null = null;
   private notify: (runs: ComparedRun[], message?: string) => void;
+  private message?: string;
   private move: (target: GeoJSON.LineString | [number, number]) => void;
   private refine?: (
     run: ComparedRun,
@@ -113,7 +116,7 @@ export class RunSelection {
     for (const controller of this.refinements.values()) controller.abort();
     this.refinements.clear();
     this.runs = [];
-    this.notify(this.runs);
+    this.publish();
   }
 
   remove(id: string) {
@@ -172,7 +175,13 @@ export class RunSelection {
     this.runs = this.runs.map((item) =>
       item === run ? { ...run, samples, detail: "terrain" } : item,
     );
-    this.notify(this.runs);
+    // Keep the message from the latest selection; a refinement is not news about it.
+    this.notify(this.runs, this.message);
+  }
+
+  private publish(message?: string) {
+    this.message = message;
+    this.notify(this.runs, message);
   }
 
   // Fetch concurrently but allocate colors and slots in click order.
@@ -207,6 +216,6 @@ export class RunSelection {
       this.refineRun(selected);
       if (this.focusId === id) this.move(run.geometry);
     }
-    if (this.runs !== previousRuns || message) this.notify(this.runs, message);
+    if (this.runs !== previousRuns || message) this.publish(message);
   }
 }

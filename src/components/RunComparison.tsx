@@ -207,15 +207,7 @@ export default function RunComparison({
                   withSpace: true,
                 })}{" "}
                 horizontal
-                <small>
-                  {heightText(
-                    run.samples[0].elevation -
-                      run.samples[run.samples.length - 1].elevation,
-                    unitSystem,
-                    true,
-                  )}{" "}
-                  drop
-                </small>
+                <small>{heightText(run.drop, unitSystem, true)} drop</small>
               </span>
             </button>
             <IconButton
