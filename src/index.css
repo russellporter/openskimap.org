@@ -298,6 +298,16 @@ body {
   box-shadow: none;
 }
 
+/* The icon filter above also inverts this button's outline, so draw the
+   outline in the inverse of the accent to end up with the accent. */
+[data-theme="dark"]
+  .maplibregl-ctrl
+  .maplibregl-ctrl-attrib-button:focus-visible {
+  outline-color: color(
+    from var(--osm-accent) srgb calc(1 - r) calc(1 - g) calc(1 - b)
+  );
+}
+
 [data-theme="dark"] .maplibregl-ctrl-scale {
   border-color: var(--osm-muted);
 }

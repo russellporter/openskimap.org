@@ -95,6 +95,7 @@ test("device and local storage events notify open controls", async (t) => {
   browser.assertMode("dark");
   assert.equal(changed.mock.callCount(), 2);
 
+  values.set("appearance", "light");
   const event = Object.assign(new Event("storage"), {
     storageArea: storage,
     key: "appearance",
@@ -104,11 +105,19 @@ test("device and local storage events notify open controls", async (t) => {
   browser.assertMode("light");
   assert.equal(changed.mock.callCount(), 3);
 
+  // A queued event older than this tab's own choice must not undo it.
+  browser.setAppearance("dark");
+  browser.assertMode("dark");
+  browser.window.dispatchEvent(event);
+  browser.assertMode("dark");
+  assert.equal(values.get("appearance"), "dark");
+  assert.equal(changed.mock.callCount(), 4);
+
   unsubscribe();
   browser.setAppearance("system");
   browser.assertMode("dark");
   assert.equal(values.has("appearance"), false);
-  assert.equal(changed.mock.callCount(), 3);
+  assert.equal(changed.mock.callCount(), 4);
 });
 
 test("an iframe with blocked storage keeps an explicit choice for the tab", async (t) => {

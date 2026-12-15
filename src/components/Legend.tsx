@@ -43,6 +43,9 @@ const darkPanel = {
     borderColor: "var(--osm-line)",
   },
 };
+const darkOutline = {
+  '[data-theme="dark"] &': { boxShadow: "0 0 0 1px var(--osm-line-strong)" },
+};
 const darkLabel = {
   '[data-theme="dark"] &': { color: "var(--osm-ink)" },
 };
@@ -130,6 +133,7 @@ const ColorSwatch = styled(Box)({
   borderRadius: 4,
   flexShrink: 0,
   border: "1px solid rgba(0, 0, 0, 0.1)",
+  ...darkOutline,
 });
 
 const MarkerSample = styled("svg")({
@@ -1036,6 +1040,7 @@ export const Legend: React.FunctionComponent<LegendProps> = ({
                           borderRadius: 6,
                           marginBottom: 0.75,
                           backgroundColor: color,
+                          ...darkOutline,
                         }}
                       />
                       <LabelSecondary sx={{ fontWeight: 500, color: "#555" }}>
@@ -1078,6 +1083,7 @@ export const Legend: React.FunctionComponent<LegendProps> = ({
                           borderRadius: 6,
                           marginBottom: 0.75,
                           backgroundColor: color,
+                          ...darkOutline,
                         }}
                       />
                       <LabelSecondary sx={{ fontWeight: 500, color: "#555" }}>

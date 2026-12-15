@@ -57,7 +57,9 @@ if (media) {
     } catch {
       return;
     }
-    update(event.newValue);
+    // Read the stored value, not the event's: a queued event can be older
+    // than a choice made in this tab.
+    update(localSettings.getItem(key));
   });
 }
 
