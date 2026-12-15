@@ -1,3 +1,4 @@
+import { getAppearance, subscribeAppearance } from "./components/Appearance";
 import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
@@ -23,12 +24,28 @@ import { getURLState, updateURL } from "./components/URLHistory";
 import { updatePageMetadata } from "./components/utils/PageMetadata";
 import "./index.css";
 import { CameraPositionManager } from "./utils/CameraPositionManager";
+import { cssColor } from "./utils/cssColor";
 import { readGpxFile } from "./utils/TrackParser";
 import "./registerServiceWorker";
 
 const Snowcast = lazy(() => import("./weather/Snowcast"));
 
 function initialize() {
+  const themeColor = document.querySelector<HTMLMetaElement>(
+    'meta[name="theme-color"]',
+  );
+  if (themeColor) {
+    const lightColor = themeColor.content;
+    const updateThemeColor = () => {
+      themeColor.content =
+        getAppearance().mode === "dark"
+          ? cssColor("--osm-surface")
+          : lightColor;
+    };
+    updateThemeColor();
+    subscribeAppearance(updateThemeColor);
+  }
+
   const weatherRoot = ReactDOM.createRoot(document.getElementById("snowcast")!);
   const sidebarRoot = ReactDOM.createRoot(document.getElementById("sidebar")!);
   const aboutRoot = ReactDOM.createRoot(

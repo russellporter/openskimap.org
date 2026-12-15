@@ -165,7 +165,7 @@ export const TerrainInspector: React.FunctionComponent<Props> = ({
           pointerEvents: "none",
           zIndex: 1000,
           backgroundColor: "var(--osm-scrim)",
-          color: "var(--osm-surface)",
+          color: "var(--osm-on-scrim)",
           padding: "6px 12px",
           borderRadius: 6,
           fontSize: 13,

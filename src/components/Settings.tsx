@@ -10,6 +10,7 @@ import {
   Typography,
 } from "@mui/material";
 import * as React from "react";
+import { setAppearance, useAppearance, type Appearance } from "./Appearance";
 import EventBus from "./EventBus";
 import { ModalHeader } from "./ModalHeader";
 import { UnitSystem } from "./utils/UnitHelpers";
@@ -38,6 +39,30 @@ function snappedExaggeration(sliderValue: number): number {
   return Math.abs(exaggeration - 1) <= SNAP_TO_100_TOLERANCE ? 1 : exaggeration;
 }
 
+function AppearancePicker() {
+  const { preference } = useAppearance();
+  const labelId = React.useId();
+  return (
+    <FormControl sx={{ display: "flex", alignItems: "flex-start", mt: 2 }}>
+      <FormLabel
+        id={labelId}
+        sx={{ fontSize: "1.15rem", color: "text.primary" }}
+      >
+        Appearance
+      </FormLabel>
+      <RadioGroup
+        aria-labelledby={labelId}
+        value={preference}
+        onChange={(_, value) => setAppearance(value as Appearance)}
+      >
+        <FormControlLabel value="system" control={<Radio />} label="System" />
+        <FormControlLabel value="light" control={<Radio />} label="Light" />
+        <FormControlLabel value="dark" control={<Radio />} label="Dark" />
+      </RadioGroup>
+    </FormControl>
+  );
+}
+
 export default class Settings extends React.Component<Props> {
   render() {
     return (
@@ -52,7 +77,13 @@ export default class Settings extends React.Component<Props> {
           <FormControl>
             <FormLabel>
               {" "}
-              <Typography sx={{ fontSize: "1.15rem", color: "WindowText" }}>
+              <Typography
+                sx={{
+                  fontSize: "1.15rem",
+                  color: "WindowText",
+                  '[data-theme="dark"] &': { color: "var(--osm-ink)" },
+                }}
+              >
                 Unit Style{" "}
               </Typography>
             </FormLabel>
@@ -76,6 +107,8 @@ export default class Settings extends React.Component<Props> {
               />
             </RadioGroup>
           </FormControl>
+
+          <AppearancePicker />
 
           <div style={{ marginTop: 16 }}>
             <FormControlLabel

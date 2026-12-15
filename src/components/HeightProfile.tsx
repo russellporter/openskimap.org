@@ -26,6 +26,7 @@ import {
 import * as React from "react";
 import { Line } from "react-chartjs-2";
 import { cssColor } from "../utils/cssColor";
+import { getAppearance, subscribeAppearance } from "./Appearance";
 import * as UnitHelpers from "./utils/UnitHelpers";
 
 Chart.register(LinearScale);
@@ -67,6 +68,7 @@ export class HeightProfile extends React.Component<
   private marker: maplibregl.Marker | null = null;
   private highlightPixelCoords: { x: number; y: number } | null = null;
   private chartHoverPixelCoords: { x: number; y: number } | null = null;
+  private unsubscribeAppearance?: () => void;
 
   convertedChartHighlightPosition = memoize(
     (
@@ -168,6 +170,14 @@ export class HeightProfile extends React.Component<
   }
 
   componentDidMount() {
+    let mode = getAppearance().mode;
+    this.unsubscribeAppearance = subscribeAppearance(() => {
+      const next = getAppearance().mode;
+      if (next !== mode) {
+        mode = next;
+        this.forceUpdate();
+      }
+    });
     // Set up map event listeners if map is provided
     if (this.props.map) {
       this.props.map.on("mousemove", this._onMapMouseMove);
@@ -191,6 +201,7 @@ export class HeightProfile extends React.Component<
   }
 
   componentWillUnmount() {
+    this.unsubscribeAppearance?.();
     if (this.props.map) {
       this.props.map.off("mousemove", this._onMapMouseMove);
       this.props.map.off("mouseout", this._onMapMouseOut);

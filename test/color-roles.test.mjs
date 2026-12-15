@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
+import { themes } from "../src/components/Theme.ts";
 
 const src = fileURLToPath(new URL("../src/", import.meta.url));
 
@@ -13,6 +14,7 @@ const dataColorFiles = new Set([
   "components/Map.tsx",
   "components/SlopeTerrainRenderer.ts",
   "components/StateReducer.ts", // Hand-drawn track color
+  "components/TerrainPalette.ts", // Terrain basemap paint
   "components/TrackDrawingManager.ts",
   "utils/TrackParser.ts",
   "weather/WeatherMap.ts",
@@ -26,6 +28,13 @@ const exceptions = {
     "box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.5);", // Map marker halo
   ],
   "components/HeightProfile.tsx": ['el.style.border = "2px solid #000";'], // Map marker ring
+  "components/Theme.ts": [
+    // MUI needs concrete colors for palette calculations. Checked against CSS below.
+    'background: { paper: "#152235", default: "#0f1928" },',
+    'text: { primary: "#f2f6ff", secondary: "#b1c1d7" },',
+    'divider: "#35455a",',
+    'primary: { main: "#86b4ff" },',
+  ],
   "weather/WeatherInspector.css": [
     // Selection and station map markers, including their outlines and shadows
     "border: 3px solid #fff;",
@@ -48,14 +57,46 @@ const exceptions = {
 };
 
 const indexCss = readFileSync(join(src, "index.css"), "utf8");
-const root = indexCss.match(/^:root\s*\{[^}]*\}/)?.[0] ?? "";
-const definitions = /(--osm-[\w-]+)\s*:[^;]+;/g;
-const roles = new Set(
-  Array.from(root.matchAll(definitions), ([, role]) => role),
-);
+const lightRoot = indexCss.match(/^:root\s*\{[^}]*\}/)?.[0] ?? "";
+const darkRoot =
+  indexCss.match(/^:root\[data-theme="dark"\]\s*\{[^}]*\}/m)?.[0] ?? "";
+const definitions = /(--osm-[\w-]+)\s*:\s*([^;]+);/g;
+function readRoles(root) {
+  return Object.fromEntries(
+    Array.from(root.matchAll(definitions), ([, role, value]) => [
+      role,
+      value.trim(),
+    ]),
+  );
+}
+
+const roles = new Set(Object.keys(readRoles(lightRoot)));
+const darkRoles = readRoles(darkRoot);
 const references = /(?:\bvar\(\s*|\bcssColor\(\s*["'])(--osm-[\w-]+)/g;
 const literals =
   /#(?:[\da-f]{8}|[\da-f]{6}|[\da-f]{3,4})(?![\w-])|\b(?:rgba?|hsla?)\(\s*(?:[-+.\d]|none\b)[^()]*\)/gi;
+
+test("light and dark define the same interface color roles", () => {
+  assert.ok(roles.size > 0);
+  assert.deepEqual(Object.keys(darkRoles).sort(), Array.from(roles).sort());
+});
+
+test("the dark MUI palette matches the dark CSS roles", () => {
+  const { background, text, divider, primary } = themes.dark.palette;
+  assert.deepEqual(
+    [
+      background.paper,
+      background.default,
+      text.primary,
+      text.secondary,
+      divider,
+      primary.main,
+    ],
+    ["surface", "subtle", "ink", "muted", "line", "accent"].map(
+      (role) => darkRoles[`--osm-${role}`],
+    ),
+  );
+});
 
 test("interface color literals and color role references", () => {
   const errors = [];
@@ -74,7 +115,9 @@ test("interface color literals and color role references", () => {
     const allowed = [...(exceptions[path] ?? [])];
     const checked = (
       path === "index.css"
-        ? source.replace(root, root.replace(definitions, ""))
+        ? source
+            .replace(lightRoot, lightRoot.replace(definitions, ""))
+            .replace(darkRoot, darkRoot.replace(definitions, ""))
         : source
     ).replace(/^.+$/gm, (line) => {
       const index = allowed.indexOf(line.trim());

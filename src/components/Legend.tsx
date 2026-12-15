@@ -37,6 +37,19 @@ const colors = {
   border: "#eee",
 };
 
+const darkPanel = {
+  '[data-theme="dark"] &': {
+    backgroundColor: "var(--osm-subtle)",
+    borderColor: "var(--osm-line)",
+  },
+};
+const darkLabel = {
+  '[data-theme="dark"] &': { color: "var(--osm-ink)" },
+};
+const darkSecondaryLabel = {
+  '[data-theme="dark"] &': { color: "var(--osm-muted)" },
+};
+
 const LegendContainer = styled(Box)({
   maxWidth: 800,
 });
@@ -59,16 +72,19 @@ const LegendItem = styled(Box)({
   backgroundColor: colors.itemBackground,
   borderRadius: 6,
   border: `1px solid ${colors.border}`,
+  ...darkPanel,
 });
 
 const Label = styled(Typography)({
   fontSize: 14,
   color: "#333",
+  ...darkLabel,
 });
 
 const LabelSecondary = styled(Typography)({
   fontSize: 12,
   color: "#666",
+  ...darkSecondaryLabel,
 });
 
 const IndicatorGrid = styled(Box)({
@@ -85,6 +101,7 @@ const IndicatorItem = styled(Box)({
   backgroundColor: colors.itemBackground,
   borderRadius: 6,
   border: `1px solid ${colors.border}`,
+  ...darkPanel,
 });
 
 const ConventionSection = styled(Box)({
@@ -92,6 +109,7 @@ const ConventionSection = styled(Box)({
   borderRadius: 6,
   padding: 12,
   border: `1px solid ${colors.border}`,
+  ...darkPanel,
 });
 
 const ConventionList = styled(Box)({
@@ -130,6 +148,7 @@ const SectionTitle = styled(Typography)({
   fontSize: 18,
   fontWeight: 600,
   color: "#444",
+  ...darkLabel,
   marginBottom: 16,
 });
 
@@ -137,6 +156,7 @@ const ConventionSectionTitle = styled(Typography)({
   fontSize: 15,
   fontWeight: 600,
   color: "#444",
+  ...darkLabel,
   marginBottom: 12,
 });
 
@@ -158,12 +178,14 @@ const OverlayCard = styled(Box)({
   borderRadius: 8,
   padding: 16,
   marginBottom: 12,
+  ...darkPanel,
 });
 
 const OverlayTitle = styled(Typography)({
   fontSize: 13,
   fontWeight: 600,
   color: "#333",
+  ...darkLabel,
   marginBottom: 10,
 });
 
@@ -935,7 +957,7 @@ export const Legend: React.FunctionComponent<LegendProps> = ({
             flexWrap: "wrap",
           }}
         >
-          <Typography sx={{ fontSize: 14, color: "#444" }}>
+          <Typography sx={{ fontSize: 14, color: "#444", ...darkLabel }}>
             Colors vary by region:
           </Typography>
           <ToggleButtonGroup
@@ -1142,7 +1164,9 @@ export const Legend: React.FunctionComponent<LegendProps> = ({
           Snowcast shows modelled snow and weather conditions. Select a layer in
           the Snowcast panel to see its colour scale, time range and sources.
         </p>
-        <Typography sx={{ fontSize: 13, color: "#666", mb: 2 }}>
+        <Typography
+          sx={{ fontSize: 13, color: "#666", mb: 2, ...darkSecondaryLabel }}
+        >
           Terrain overlays show slope characteristics when enabled in the layers
           menu.
         </Typography>
@@ -1236,6 +1260,7 @@ export const Legend: React.FunctionComponent<LegendProps> = ({
                     fontSize: 11,
                     fontWeight: 600,
                     color: "#444",
+                    ...darkLabel,
                   }}
                 >
                   N
@@ -1249,6 +1274,7 @@ export const Legend: React.FunctionComponent<LegendProps> = ({
                     fontSize: 11,
                     fontWeight: 600,
                     color: "#444",
+                    ...darkLabel,
                   }}
                 >
                   E
@@ -1262,6 +1288,7 @@ export const Legend: React.FunctionComponent<LegendProps> = ({
                     fontSize: 11,
                     fontWeight: 600,
                     color: "#444",
+                    ...darkLabel,
                   }}
                 >
                   S
@@ -1275,6 +1302,7 @@ export const Legend: React.FunctionComponent<LegendProps> = ({
                     fontSize: 11,
                     fontWeight: 600,
                     color: "#444",
+                    ...darkLabel,
                   }}
                 >
                   W

@@ -11,6 +11,7 @@
   --osm-line: rgba(20, 32, 43, 0.11);
   --osm-line-strong: rgba(20, 32, 43, 0.25);
   --osm-scrim: rgba(0, 0, 0, 0.6);
+  --osm-on-scrim: var(--osm-surface);
   --osm-shadow:
     0 1px 2px rgba(15, 23, 42, 0.08), 0 10px 30px rgba(15, 23, 42, 0.16);
 
@@ -35,6 +36,40 @@
   --osm-status-operating: green;
   --osm-status-closed: red;
   --osm-status-planned: purple;
+}
+
+:root[data-theme="dark"] {
+  --osm-ink: #f2f6ff;
+  --osm-muted: #b1c1d7;
+  --osm-surface: #152235;
+  --osm-surface-glass: rgba(21, 34, 53, 0.94);
+  --osm-subtle: #0f1928;
+  --osm-hover: #23334a;
+
+  --osm-line: #35455a;
+  --osm-line-strong: #586b84;
+  --osm-scrim: rgba(0, 0, 0, 0.78);
+  --osm-on-scrim: var(--osm-ink);
+  --osm-shadow: 0 1px 3px rgba(0, 0, 0, 0.4), 0 10px 30px rgba(0, 0, 0, 0.55);
+
+  --osm-accent: #86b4ff;
+  --osm-accent-soft: #263d61;
+  --osm-accent-ink: #cadfff;
+  --osm-cursor: #f2f6ff;
+
+  --osm-now-soft: #193b32;
+  --osm-now-ink: #a8ebc2;
+  --osm-forecast: #ffc273;
+  --osm-forecast-ink: #ffdbab;
+  --osm-forecast-soft: #472f1d;
+  --osm-forecast-line: rgba(255, 194, 115, 0.32);
+  --osm-outlook-soft: #3b3129;
+  --osm-warn-soft: #3e2e1c;
+  --osm-measured: #68e2cd;
+
+  --osm-status-operating: #65d7a1;
+  --osm-status-closed: #ff8890;
+  --osm-status-planned: #d4adff;
 }
 
 html {
@@ -187,4 +222,127 @@ body {
 .maplibregl-ctrl-top-left {
   /** Allow the info control to cover other controls if needed */
   z-index: 3;
+}
+
+[data-theme="dark"] body {
+  background: var(--osm-subtle);
+  color: var(--osm-ink);
+}
+
+[data-theme="dark"] .maplibregl-cooperative-gesture-screen {
+  background: var(--osm-scrim);
+  color: var(--osm-on-scrim);
+}
+
+[data-theme="dark"] .maplibregl-ctrl-group,
+[data-theme="dark"] .maplibregl-popup-content {
+  background: var(--osm-surface);
+  color: var(--osm-ink);
+}
+
+[data-theme="dark"] .maplibregl-ctrl-group:not(:empty) {
+  box-shadow: 0 0 0 2px var(--osm-line);
+}
+
+[data-theme="dark"] .maplibregl-ctrl-group button + button {
+  border-color: var(--osm-line);
+}
+
+[data-theme="dark"] .maplibregl-ctrl-group button:not(:disabled):hover,
+[data-theme="dark"] .maplibregl-ctrl-group button:not(:disabled):active,
+[data-theme="dark"] .maplibregl-popup-close-button:hover {
+  background-color: var(--osm-hover);
+}
+
+[data-theme="dark"]
+  .maplibregl-ctrl
+  button.maplibregl-ctrl-compass
+  .maplibregl-ctrl-icon,
+[data-theme="dark"]
+  .maplibregl-ctrl
+  button.maplibregl-ctrl-geolocate:not(
+    :disabled,
+    .maplibregl-ctrl-geolocate-active,
+    .maplibregl-ctrl-geolocate-active-error,
+    .maplibregl-ctrl-geolocate-background,
+    .maplibregl-ctrl-geolocate-background-error
+  )
+  .maplibregl-ctrl-icon,
+[data-theme="dark"] .maplibregl-ctrl-attrib-button {
+  filter: invert(1);
+}
+
+[data-theme="dark"] .maplibregl-ctrl.maplibregl-ctrl-attrib,
+[data-theme="dark"] .maplibregl-ctrl-scale {
+  background-color: var(--osm-surface-glass);
+  color: var(--osm-ink);
+}
+
+[data-theme="dark"] .maplibregl-ctrl-attrib a {
+  color: var(--osm-muted);
+}
+
+[data-theme="dark"] .maplibregl-ctrl-attrib .maplibregl-ctrl-attrib-button {
+  background-color: transparent;
+}
+
+[data-theme="dark"]
+  .maplibregl-ctrl
+  .maplibregl-ctrl-attrib-button:focus-visible,
+[data-theme="dark"] .maplibregl-ctrl-group button:focus-visible {
+  outline: 2px solid var(--osm-accent);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+
+[data-theme="dark"] .maplibregl-ctrl-scale {
+  border-color: var(--osm-muted);
+}
+
+[data-theme="dark"] .maplibregl-popup-content a {
+  color: var(--osm-accent);
+}
+
+[data-theme="dark"]
+  :is(
+    .maplibregl-popup-anchor-top,
+    .maplibregl-popup-anchor-top-left,
+    .maplibregl-popup-anchor-top-right
+  )
+  .maplibregl-popup-tip {
+  border-bottom-color: var(--osm-surface);
+}
+
+[data-theme="dark"]
+  :is(
+    .maplibregl-popup-anchor-bottom,
+    .maplibregl-popup-anchor-bottom-left,
+    .maplibregl-popup-anchor-bottom-right
+  )
+  .maplibregl-popup-tip {
+  border-top-color: var(--osm-surface);
+}
+
+[data-theme="dark"] .maplibregl-popup-anchor-left .maplibregl-popup-tip {
+  border-right-color: var(--osm-surface);
+}
+
+[data-theme="dark"] .maplibregl-popup-anchor-right .maplibregl-popup-tip {
+  border-left-color: var(--osm-surface);
+}
+
+[data-theme="dark"] .openskimap-style-enabled {
+  color: var(--osm-accent);
+}
+
+[data-theme="dark"] .logo-control-link {
+  background: var(--osm-surface-glass);
+}
+
+[data-theme="dark"] .logo-control-text {
+  background-image: linear-gradient(
+    to right,
+    var(--osm-measured),
+    var(--osm-accent)
+  );
 }
