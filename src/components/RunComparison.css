@@ -80,3 +80,10 @@
     max-height: min(50dvh, calc(100dvh - 160px));
   }
 }
+/* Keep the map controls usable in short embeds and landscape layouts. */
+@media (max-width: 900px) and (max-height: 500px) {
+  .run-comparison-panel {
+    right: 50px;
+    width: min(410px, calc(100vw - 60px));
+  }
+}

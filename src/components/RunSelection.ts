@@ -70,7 +70,8 @@ export function profile({
 }
 
 export const maxRuns = colors.length;
-type Request = { result?: MapFeature | null };
+const lookupTimeoutMs = 10_000;
+type Request = { result?: MapFeature | null; cancel?: () => void };
 
 export class RunSelection {
   private runs: ComparedRun[] = [];
@@ -90,6 +91,7 @@ export class RunSelection {
   }
 
   cancelPending() {
+    for (const request of this.pending.values()) request.cancel?.();
     this.pending.clear();
     this.focusId = null;
   }
@@ -101,10 +103,11 @@ export class RunSelection {
   }
 
   remove(id: string) {
+    this.pending.get(id)?.cancel?.();
     this.pending.delete(id);
+    const previousRuns = this.runs;
     this.runs = this.runs.filter((run) => run.id !== id);
-    this.notify(this.runs);
-    this.flush();
+    this.flush(previousRuns);
   }
 
   async select(id: string, focus: boolean, load: () => Promise<MapFeature>) {
@@ -121,45 +124,51 @@ export class RunSelection {
     if (this.pending.has(id)) return;
     const request: Request = {};
     this.pending.set(id, request);
+    let timeout: ReturnType<typeof setTimeout> | undefined;
     try {
-      request.result = await load();
+      const deadline = new Promise<null>((resolve) => {
+        request.cancel = () => resolve(null);
+        timeout = setTimeout(request.cancel, lookupTimeoutMs);
+      });
+      request.result = await Promise.race([load(), deadline]);
     } catch {
       request.result = null;
+    } finally {
+      clearTimeout(timeout);
     }
     if (this.pending.get(id) === request) this.flush();
   }
 
   // Fetch concurrently but allocate colors and slots in click order.
-  private flush() {
+  private flush(previousRuns = this.runs) {
+    let message: string | undefined;
     for (const [id, request] of this.pending) {
       const feature = request.result;
-      if (feature === undefined) return;
+      if (feature === undefined) break;
       this.pending.delete(id);
       if (!feature) {
-        this.notify(this.runs, "Could not load this run. Try again.");
+        message = "Could not load this run. Try again.";
         continue;
       }
       const run = profile(feature);
       if (!run) {
         const hint = feature.properties.viewportHint;
         if (this.focusId === id && hint) this.move(hint.center);
-        this.notify(
-          this.runs,
+        message =
           feature.properties.type === FeatureType.Run
             ? "This run has no line profile."
-            : "Select a run to compare its profile.",
-        );
+            : "Select a run to compare its profile.";
         continue;
       }
       if (this.runs.some((item) => item.id === run.id)) continue;
       const color = colors.find((c) => !this.runs.some((r) => r.color === c));
       if (!color) {
-        this.notify(this.runs, "Remove a run to compare another.");
+        message = "Remove a run to compare another.";
         continue;
       }
       this.runs = [...this.runs, { ...run, color }];
-      this.notify(this.runs);
       if (this.focusId === id) this.move(run.geometry);
     }
+    if (this.runs !== previousRuns || message) this.notify(this.runs, message);
   }
 }

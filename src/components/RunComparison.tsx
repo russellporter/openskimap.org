@@ -26,13 +26,29 @@ interface Selection {
   message?: string;
 }
 
-function focusRun(map: Map, geometry: GeoJSON.LineString) {
+function focusRun(
+  map: Map,
+  geometry: GeoJSON.LineString,
+  panel: HTMLElement | null,
+) {
   const bounds = new LngLatBounds();
   for (const [lng, lat] of geometry.coordinates) bounds.extend([lng, lat]);
   const compact = window.matchMedia("(max-width: 900px)").matches;
+  // Search may focus a run before the new charts render. Reserve the panel's
+  // full CSS height so the run stays in view when those charts arrive.
+  let top = 65;
+  if (compact && panel) {
+    const rect = panel.getBoundingClientRect();
+    const mapRect = map.getContainer().getBoundingClientRect();
+    const height = parseFloat(getComputedStyle(panel).maxHeight) || rect.height;
+    top = Math.min(
+      Math.ceil(rect.top - mapRect.top + height + 8),
+      mapRect.height - 60,
+    );
+  }
   map.fitBounds(bounds, {
     padding: {
-      top: compact ? Math.round(window.innerHeight * 0.59) : 65,
+      top,
       right: compact ? 62 : 450,
       bottom: 45,
       left: compact ? 62 : 65,
@@ -51,6 +67,7 @@ export default function RunComparison({
   const [open, setOpen] = useState(false);
   const [{ runs, message }, setSelection] = useState<Selection>({ runs: [] });
   const [positions, setPositions] = useState<(number | null)[] | null>(null);
+  const panel = useRef<HTMLElement>(null);
   const [selection] = useState(
     () =>
       new RunSelection(
@@ -58,7 +75,7 @@ export default function RunComparison({
         (target) => {
           if (Array.isArray(target))
             map.flyTo({ center: target, zoom: 13, duration: 700 });
-          else focusRun(map, target);
+          else focusRun(map, target, panel.current);
         },
       ),
   );
@@ -117,6 +134,7 @@ export default function RunComparison({
   return (
     <Paper
       component="section"
+      ref={panel}
       aria-label="Compare runs"
       sx={{ typography: "body2" }}
       className="run-comparison run-comparison-panel"

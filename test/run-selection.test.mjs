@@ -30,7 +30,7 @@ function fixture() {
   const click = (id) => model.select(id, false, async () => feature(id));
   const current = () => updates.at(-1);
   const ids = () => current().runs.map((run) => run.id);
-  return { model, click, current, ids, moves };
+  return { model, click, current, ids, moves, updates };
 }
 
 test("the first click gets the last slot when responses arrive backwards", async () => {
@@ -94,14 +94,41 @@ test("toggling a pending line or clearing cancels obsolete requests", async () =
   assert.deepEqual(ids(), []);
 });
 
-test("a failed lookup releases later selections", async () => {
-  const { model, click, ids } = fixture();
+test("a failed lookup is reported together with later selections", async () => {
+  const { model, click, ids, current, updates } = fixture();
   const slow = Promise.withResolvers();
   const first = model.select("a", false, () => slow.promise);
   await click("b");
+  assert.equal(updates.length, 0);
   slow.reject(new Error("missing"));
   await first;
+  assert.equal(updates.length, 1);
   assert.deepEqual(ids(), ["b"]);
+  assert.equal(current().message, "Could not load this run. Try again.");
+});
+
+test("a stalled lookup expires and its late result is ignored", async ({
+  mock,
+}) => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const { model, current, ids, moves, updates } = fixture();
+  const slow = Promise.withResolvers();
+  const first = model.select("a", true, () => slow.promise);
+  const latest = feature("b");
+  await model.select("b", true, async () => latest);
+  assert.equal(updates.length, 0);
+
+  mock.timers.tick(10_000);
+  await first;
+  assert.equal(updates.length, 1);
+  assert.deepEqual(ids(), ["b"]);
+  assert.equal(current().message, "Could not load this run. Try again.");
+  assert.deepEqual(moves, [latest.geometry]);
+
+  slow.resolve(feature("a"));
+  await slow.promise;
+  assert.equal(updates.length, 1);
+  assert.deepEqual(moves, [latest.geometry]);
 });
 
 test("the last sample and gradient use the actual endpoint", () => {
