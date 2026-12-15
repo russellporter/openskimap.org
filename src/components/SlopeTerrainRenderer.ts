@@ -1,4 +1,5 @@
 import * as turf from "@turf/helpers";
+import { utcDayOfYear } from "./utils/Sunlight";
 import mlcontour from "maplibre-contour";
 import * as maplibregl from "maplibre-gl";
 import {
@@ -84,6 +85,8 @@ function hslToRgb(hslString: string): { r: number; g: number; b: number } {
   return { r, g, b };
 }
 
+type SunPosition = { azimuth: number; altitude: number };
+
 export class SlopeTerrainRenderer {
   private canvas: OffscreenCanvas | null = null;
   private gl: WebGL2RenderingContext | null = null;
@@ -93,7 +96,9 @@ export class SlopeTerrainRenderer {
   private isSupported: boolean = false;
   private demSource: InstanceType<typeof mlcontour.DemSource>;
   private texturePool: TexturePool | null = null;
-  public sunExposureDate: Date = new Date(new Date().getFullYear(), 0, 15); // Default Jan 15
+  public sunExposureDate: Date = new Date(
+    Date.UTC(new Date().getUTCFullYear(), 0, 15),
+  );
 
   // Coarse terrain zoom level for extended shadow casting
   private static readonly COARSE_TERRAIN_ZOOM = 8;
@@ -212,6 +217,7 @@ export class SlopeTerrainRenderer {
     uniform int u_difficultyConvention;
     uniform int u_style;
     uniform float u_dayOfYear;
+    uniform vec2 u_instantSunAngles;
     uniform float u_lowResScale;
     uniform vec2 u_lowResOffset;
     uniform float u_tileX;
@@ -316,6 +322,87 @@ export class SlopeTerrainRenderer {
       return sampleCount > 0 ? slopeSum / float(sampleCount) : 0.0;
     }
     
+    bool isTerrainOccluded(vec2 adjustedTexCoord, vec2 texelSize, float centerHeight,
+                           float pixelSizeMeters, vec2 sunDir2D, float sunAltitude, bool instant) {
+      int shadowSteps = instant ? 32 : 15;
+      float raySlope = tan(sunAltitude);
+      for (int i = 1; i <= shadowSteps; i++) {
+        float sampleIndex = float(i);
+        float totalDistance = 50.0 * (1.0 + sampleIndex * 0.5) * sampleIndex;
+        if (instant) {
+          // Sample nearby terrain densely and reach up to 15 km for low sun.
+          float progress = (sampleIndex - 1.0) / float(shadowSteps - 1);
+          totalDistance = min(pixelSizeMeters, 50.0) + 15000.0 * progress * progress * progress;
+        }
+
+        // Position to check
+        vec2 checkPos = adjustedTexCoord + sunDir2D * (totalDistance / pixelSizeMeters) * texelSize.x;
+
+        float terrainHeight = -10000.0;
+
+        // Try high-resolution first, with different valid ranges based on padding type
+        bool foundHeight = false;
+
+        if (u_style == 3) {
+          // Extended padding: 3x3 grid, valid range is [0, 1] (entire texture)
+          // Center tile is at [1/3, 2/3], neighbors extend the range
+          if (checkPos.x >= 0.0 && checkPos.x <= 1.0 &&
+              checkPos.y >= 0.0 && checkPos.y <= 1.0) {
+            terrainHeight = texture(u_texture, checkPos).r;
+            foundHeight = true;
+          }
+        } else {
+          // Minimal padding: 3 pixel border beyond center tile
+          float border = 3.0 / 518.0; // 3 pixel border (512 + 6)
+          if (totalDistance < 2000.0 &&
+              checkPos.x >= -border && checkPos.x <= (1.0 + border) &&
+              checkPos.y >= -border && checkPos.y <= (1.0 + border)) {
+            terrainHeight = texture(u_texture, checkPos).r;
+            foundHeight = true;
+          }
+        }
+
+        // Fall back to low-res if high-res not available or for distant terrain
+        if (!foundHeight && u_style == 3) {
+          // Transform from high-res tile coordinates to low-res tile coordinates
+          // Both textures use extended padding (3x3 grid) for sun exposure
+          // Convert from 3x3 grid coords to single tile coords, then to low-res 3x3 coords
+          vec2 originalTexCoord = (checkPos - 1.0/3.0) * 3.0;
+
+          // Map to low-res tile position, then back to low-res 3x3 grid coords
+          vec2 lowResTilePos = u_lowResOffset + originalTexCoord / u_lowResScale;
+          vec2 lowResGridPos = lowResTilePos / 3.0 + 1.0/3.0;
+
+          // Check if within low-res 3x3 grid bounds
+          if (lowResGridPos.x >= 0.0 && lowResGridPos.x <= 1.0 &&
+              lowResGridPos.y >= 0.0 && lowResGridPos.y <= 1.0) {
+            terrainHeight = texture(u_lowResTexture, lowResGridPos).r;
+            foundHeight = true;
+          }
+        }
+
+        // If we can't sample from either texture, stop ray casting
+        if (!foundHeight) {
+          break;
+        }
+
+        // Skip invalid data
+        if (terrainHeight < -9999.0) {
+          continue;
+        }
+
+        // Calculate expected height of sun ray at this distance
+        float expectedHeight = centerHeight + totalDistance * raySlope;
+
+        // Very aggressive shadow check - even small differences count
+        if (terrainHeight > expectedHeight + 1.0) {
+          return true;
+        }
+      }
+
+      return false;
+    }
+
     // Calculate sun exposure hours for a given slope
     vec3 calculateSunExposure(vec2 adjustedTexCoord, vec2 texelSize, float centerHeight, float pixelSizeMeters) {
       // Calculate per-pixel latitude and longitude
@@ -410,94 +497,11 @@ export class SlopeTerrainRenderer {
         
         // Only count positive contributions (when slope faces the sun)
         if (dotProduct > 0.0) {
-          // Aggressive terrain shadowing - check for blocking terrain
-          bool inShadow = false;
-          
-          // Check shadows for any sun above horizon
-          if (sunAltitude > radians(5.0)) {
-            // Aggressive shadow parameters - use absolute distances, not pixel-relative
-            int shadowSteps = 15; // Many steps for thorough checking
-            float baseStepSize = 50.0; // Fixed 50m steps regardless of zoom level
-            
-            // Convert sun direction to texture space
-            vec2 sunDir2D = normalize(vec2(sunVector.x, -sunVector.y)); // Convert north to south
-            
-            for (int i = 1; i <= shadowSteps; i++) {
-              // Progressive step size - smaller steps nearby, larger far away
-              float stepSize = baseStepSize * (1.0 + float(i) * 0.5);
-              float totalDistance = stepSize * float(i);
-
-              // Position to check
-              vec2 checkPos = adjustedTexCoord + sunDir2D * (totalDistance / pixelSizeMeters) * texelSize.x;
-
-              float terrainHeight = -10000.0;
-
-              // Try high-resolution first, with different valid ranges based on padding type
-              bool foundHeight = false;
-
-              if (u_style == 3) {
-                // Extended padding: 3x3 grid, valid range is [0, 1] (entire texture)
-                // Center tile is at [1/3, 2/3], neighbors extend the range
-                if (checkPos.x >= 0.0 && checkPos.x <= 1.0 &&
-                    checkPos.y >= 0.0 && checkPos.y <= 1.0) {
-                  terrainHeight = texture(u_texture, checkPos).r;
-                  foundHeight = true;
-                }
-              } else {
-                // Minimal padding: 3 pixel border beyond center tile
-                float border = 3.0 / 518.0; // 3 pixel border (512 + 6)
-                if (totalDistance < 2000.0 &&
-                    checkPos.x >= -border && checkPos.x <= (1.0 + border) &&
-                    checkPos.y >= -border && checkPos.y <= (1.0 + border)) {
-                  terrainHeight = texture(u_texture, checkPos).r;
-                  foundHeight = true;
-                }
-              }
-
-              // Fall back to low-res if high-res not available or for distant terrain
-              if (!foundHeight && u_style == 3) {
-                // Transform from high-res tile coordinates to low-res tile coordinates
-                // Both textures use extended padding (3x3 grid) for sun exposure
-                // Convert from 3x3 grid coords to single tile coords, then to low-res 3x3 coords
-                vec2 originalTexCoord = (checkPos - 1.0/3.0) * 3.0;
-
-                // Map to low-res tile position, then back to low-res 3x3 grid coords
-                vec2 lowResTilePos = u_lowResOffset + originalTexCoord / u_lowResScale;
-                vec2 lowResGridPos = lowResTilePos / 3.0 + 1.0/3.0;
-
-                // Check if within low-res 3x3 grid bounds
-                if (lowResGridPos.x >= 0.0 && lowResGridPos.x <= 1.0 &&
-                    lowResGridPos.y >= 0.0 && lowResGridPos.y <= 1.0) {
-                  terrainHeight = texture(u_lowResTexture, lowResGridPos).r;
-                  foundHeight = true;
-                }
-              }
-
-              // If we can't sample from either texture, stop ray casting
-              if (!foundHeight) {
-                break;
-              }
-              
-              // Skip invalid data
-              if (terrainHeight < -9999.0) {
-                continue;
-              }
-              
-              // Calculate expected height of sun ray at this distance
-              float expectedHeight = centerHeight + totalDistance * tan(sunAltitude);
-              
-              // Very aggressive shadow check - even small differences count
-              if (terrainHeight > expectedHeight + 1.0) {
-                inShadow = true;
-                break;
-              }
-              
-              // Stop if we've gone very far (low-res allows much longer distances)
-              if (totalDistance > 50000.0) { // Maximum 50km shadow range
-                break;
-              }
-            }
-          }
+          vec2 sunDir2D = normalize(vec2(sunVector.x, -sunVector.y));
+          bool inShadow = sunAltitude > radians(5.0) && isTerrainOccluded(
+            adjustedTexCoord, texelSize, centerHeight, pixelSizeMeters,
+            sunDir2D, sunAltitude, false
+          );
           
           // Only add sun contribution if not in shadow
           if (!inShadow) {
@@ -701,6 +705,26 @@ export class SlopeTerrainRenderer {
       
       float centerHeight = centerSample.r;
       
+      if (u_style == 3 && u_instantSunAngles.y > 0.0) {
+        if (u_instantSunAngles.y >= 90.0) {
+          discard;
+        }
+
+        float latitude = calculatePixelLatLng(v_texCoord, u_zoomLevel, u_tileX, u_tileY).x;
+        float tileWidth = textureSize.x / 3.0;
+        float pixelSizeMeters = 156543.03392 * cos(radians(latitude)) / pow(2.0, u_zoomLevel) * (256.0 / tileWidth);
+        float azimuth = radians(u_instantSunAngles.x);
+        float altitude = radians(u_instantSunAngles.y);
+        vec2 sunDir2D = vec2(sin(azimuth), -cos(azimuth));
+        if (!isTerrainOccluded(adjustedTexCoord, texelSize, centerHeight, pixelSizeMeters,
+                               sunDir2D, altitude, true)) {
+          discard;
+        }
+
+        fragColor = vec4(vec3(27.0, 53.0, 83.0) / 255.0, 1.0);
+        return;
+      }
+
       // Calculate pixel size in meters based on zoom level and latitude
       // Formula for 256x256 tiles: 156543.03392 * cos(latitude) / 2^zoom
       // But DEM tiles are 512x512, so pixels are half the size
@@ -990,12 +1014,13 @@ export class SlopeTerrainRenderer {
     latitude: number,
     longitude: number,
     style: MapStyleOverlay,
-    date?: Date,
+    dayOfYear: number,
     lowResDemTile?: {
       width: number;
       height: number;
       data: Float32Array;
     } | null,
+    sunPosition?: SunPosition,
   ): ImageData | null {
     if (!this.isSupported) {
       return null;
@@ -1237,17 +1262,18 @@ export class SlopeTerrainRenderer {
     }
     gl.uniform1i(styleLocation, styleInt);
 
-    // Calculate day of year for sun exposure calculation
-    const selectedDate = date || new Date(new Date().getFullYear(), 0, 15); // Default to Jan 15
-    const startOfYear = new Date(selectedDate.getFullYear(), 0, 1);
-    const dayOfYear =
-      Math.floor(
-        (selectedDate.getTime() - startOfYear.getTime()) /
-          (1000 * 60 * 60 * 24),
-      ) + 1;
-
     const dayOfYearLocation = gl.getUniformLocation(program, "u_dayOfYear");
     gl.uniform1f(dayOfYearLocation, dayOfYear);
+
+    const sunAnglesLocation = gl.getUniformLocation(
+      program,
+      "u_instantSunAngles",
+    );
+    gl.uniform2f(
+      sunAnglesLocation,
+      sunPosition?.azimuth ?? 0,
+      sunPosition?.altitude ?? 0,
+    );
 
     // Clear and draw
     gl.clearColor(0, 0, 0, 0);
@@ -1501,8 +1527,8 @@ export class SlopeTerrainRenderer {
     }
 
     maplibregl.addProtocol("slope-terrain", async (params) => {
-      // Extract style, optional date, and DEM URL from the nested protocol format
-      // URL format: slope-terrain://style/dem-protocol://z/x/y or slope-terrain://style/dayOfYear/dem-protocol://z/x/y
+      // Extract style, optional date, and the nested DEM URL.
+      // Instant sun exposure carries its angles in an instant/azimuth/altitude prefix.
       const urlMatch = params.url.match(
         /slope-terrain:\/\/([^\/]+)(?:\/(\d+))?\/(.*)/,
       );
@@ -1515,7 +1541,29 @@ export class SlopeTerrainRenderer {
 
       const styleParam = urlMatch[1];
       const dayOfYearParam = urlMatch[2] ? parseInt(urlMatch[2], 10) : null;
-      const demUrl = urlMatch[3];
+      let demUrl = urlMatch[3];
+
+      let sunPosition: SunPosition | undefined;
+      if (
+        styleParam === MapStyleOverlay.SunExposure &&
+        demUrl.startsWith("instant/")
+      ) {
+        const instantMatch = demUrl.match(
+          /^instant\/(\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)\/(.+)$/,
+        );
+        if (!instantMatch || dayOfYearParam !== null) {
+          throw new Error(`Invalid instant sun exposure URL: ${params.url}`);
+        }
+
+        const azimuth = Number(instantMatch[1]);
+        const altitude = Number(instantMatch[2]);
+        if (azimuth > 360 || altitude <= 0 || altitude > 90) {
+          throw new Error(`Invalid sun position in URL: ${params.url}`);
+        }
+
+        sunPosition = { azimuth, altitude };
+        demUrl = instantMatch[3];
+      }
 
       // Extract z/x/y from the DEM URL
       const demMatch = demUrl.match(/(\d+)\/(\d+)\/(\d+)/);
@@ -1603,16 +1651,6 @@ export class SlopeTerrainRenderer {
         throw new Error("Failed to create empty tile");
       }
 
-      // Convert dayOfYear back to date for sun exposure calculation
-      let dateForCalculation: Date | undefined;
-      if (style === MapStyleOverlay.SunExposure && dayOfYearParam !== null) {
-        const currentYear = new Date().getFullYear();
-        dateForCalculation = new Date(currentYear, 0, dayOfYearParam);
-      } else if (style === MapStyleOverlay.SunExposure) {
-        // Fallback to instance property if no date in URL
-        dateForCalculation = this.sunExposureDate;
-      }
-
       // Process the terrain data with our shader
       const processedData = this.processTerrainTile(
         demTile,
@@ -1622,8 +1660,9 @@ export class SlopeTerrainRenderer {
         latitude,
         longitude,
         style,
-        dateForCalculation,
+        dayOfYearParam ?? utcDayOfYear(this.sunExposureDate),
         lowResDemTile,
+        sunPosition,
       );
 
       if (!processedData) {

@@ -1,0 +1,174 @@
+const minuteMs = 60_000;
+const dayMinutes = 1_440;
+const dayMs = dayMinutes * minuteMs;
+const radians = Math.PI / 180;
+const horizon = -0.833;
+
+// The date picker and saved ISO date both use a UTC calendar day.
+export function utcDayOfYear(date: Date) {
+  return (
+    Math.floor(
+      (date.getTime() - Date.UTC(date.getUTCFullYear(), 0, 1)) / dayMs,
+    ) + 1
+  );
+}
+
+function utcMidnight(year: number, month: number, day: number) {
+  const date = new Date(0);
+  return date.setUTCFullYear(year, month - 1, day);
+}
+
+function dateParts(formatter: Intl.DateTimeFormat, instant: number) {
+  return Object.fromEntries(
+    formatter.formatToParts(instant).map(({ type, value }) => [type, value]),
+  );
+}
+
+function localMidnight(date: number, formatter: Intl.DateTimeFormat) {
+  const midnight = date / minuteMs;
+  function clockMinute(utcMinute: number) {
+    const { year, month, day, hour, minute } = dateParts(
+      formatter,
+      utcMinute * minuteMs,
+    );
+    return utcMidnight(+year, +month, +day) / minuteMs + +hour * 60 + +minute;
+  }
+
+  // Test both offsets when the time zone repeats midnight.
+  const early = midnight - 2 * dayMinutes;
+  const late = midnight + 2 * dayMinutes;
+  const first = midnight + early - clockMinute(early);
+  const second = midnight + late - clockMinute(late);
+  let before = Math.min(first, second);
+  let after = Math.max(first, second);
+  if (clockMinute(before) === midnight) return before * minuteMs;
+  if (clockMinute(after) === midnight) return after * minuteMs;
+
+  // A forward jump can skip midnight. Find the first minute of the new date.
+  while (after - before > 1) {
+    const middle = Math.floor((before + after) / 2);
+    if (clockMinute(middle) < midnight) {
+      before = middle;
+    } else {
+      after = middle;
+    }
+  }
+  return after * minuteMs;
+}
+
+function solarCoordinates(instant: number) {
+  const year = new Date(instant).getUTCFullYear();
+  const startOfYear = utcMidnight(year, 1, 1);
+  const yearLength = utcMidnight(year + 1, 1, 1) - startOfYear;
+  // NOAA's fractional-year approximation for equation of time and declination.
+  const angle =
+    (2 * Math.PI * (instant - startOfYear - dayMs / 2)) / yearLength;
+  const { cos, sin } = Math;
+  const equationOfTime =
+    229.18 *
+    (0.000075 +
+      0.001868 * cos(angle) -
+      0.032077 * sin(angle) -
+      0.014615 * cos(2 * angle) -
+      0.040849 * sin(2 * angle));
+  const declination =
+    0.006918 -
+    0.399912 * cos(angle) +
+    0.070257 * sin(angle) -
+    0.006758 * cos(2 * angle) +
+    0.000907 * sin(2 * angle) -
+    0.002697 * cos(3 * angle) +
+    0.00148 * sin(3 * angle);
+  return { equationOfTime, declination };
+}
+
+/** Solar position and daylight events for a calendar date, with a 1-based month. */
+export function solarDay(
+  year: number,
+  month: number,
+  day: number,
+  latitude: number,
+  longitude: number,
+  timeZone: string | null,
+) {
+  const date = utcMidnight(year, month, day);
+  const dateFormatter = timeZone
+    ? new Intl.DateTimeFormat("en-US", {
+        timeZone,
+        year: "numeric",
+        month: "numeric",
+        day: "numeric",
+        hour: "numeric",
+        minute: "numeric",
+        hourCycle: "h23",
+      })
+    : null;
+  const longitudeMinutes = 4 * longitude;
+  const start = dateFormatter
+    ? localMidnight(date, dateFormatter)
+    : date - longitudeMinutes * minuteMs;
+  const duration = dateFormatter
+    ? (localMidnight(date + dayMs, dateFormatter) - start) / minuteMs
+    : dayMinutes;
+  const clockFormatter = new Intl.DateTimeFormat("en-US", {
+    timeZone: timeZone ?? "UTC",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+    timeZoneName: timeZone ? "short" : undefined,
+  });
+  const { sin, cos, asin, atan2 } = Math;
+  const sinLatitude = sin(latitude * radians);
+  const cosLatitude = cos(latitude * radians);
+  const solarNoon = timeZone ? null : solarCoordinates(start + dayMs / 2);
+
+  function at(minute: number) {
+    const instant = start + minute * minuteMs;
+    const { equationOfTime, declination } =
+      solarNoon ?? solarCoordinates(instant);
+    const solarMinute = solarNoon
+      ? minute
+      : instant / minuteMs + equationOfTime + longitudeMinutes;
+    const hourAngle = ((solarMinute % dayMinutes) / 4 - 180) * radians;
+    const sinDeclination = sin(declination);
+    const cosDeclination = cos(declination);
+    const projection = cosDeclination * cos(hourAngle);
+    const north = cosLatitude * sinDeclination - sinLatitude * projection;
+    const east = -cosDeclination * sin(hourAngle);
+    const vertical = sinLatitude * sinDeclination + cosLatitude * projection;
+    return {
+      altitude: asin(Math.max(-1, Math.min(1, vertical))) / radians,
+      azimuth: (atan2(east, north) / radians + 360) % 360,
+    };
+  }
+
+  function format(minute: number) {
+    const instant = (timeZone ? start : 0) + minute * minuteMs;
+    const parts = dateParts(clockFormatter, instant);
+    return {
+      time: `${parts.hour}:${parts.minute} ${parts.dayPeriod}`,
+      zone: parts.timeZoneName ?? "solar",
+    };
+  }
+
+  let sunrise: number | null = null;
+  let sunset: number | null = null;
+  let previousAltitude = at(0).altitude;
+  // Check the full civil day, which can contain one crossing near the poles.
+  for (let minute = 1; minute <= duration; minute++) {
+    const altitude = at(minute).altitude;
+    if (previousAltitude < horizon !== altitude < horizon) {
+      const crossing = Math.round(
+        minute -
+          1 +
+          (horizon - previousAltitude) / (altitude - previousAltitude),
+      );
+      if (altitude > previousAltitude && sunrise === null) sunrise = crossing;
+      if (altitude < previousAltitude && sunset === null) sunset = crossing;
+      if (sunrise !== null && sunset !== null) break;
+    }
+    previousAltitude = altitude;
+  }
+
+  return { duration, sunrise, sunset, at, format };
+}

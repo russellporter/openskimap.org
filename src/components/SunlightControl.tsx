@@ -1,0 +1,228 @@
+import CloseIcon from "@mui/icons-material/Close";
+import { IconButton, Paper, ToggleButton } from "@mui/material";
+import { useEffect, useMemo, useState } from "react";
+import type EventBus from "./EventBus";
+import type { Map } from "./Map";
+import { solarDay } from "./utils/Sunlight";
+import "./SunlightControl.css";
+
+interface Props {
+  map: Map;
+  date: Date;
+  eventBus: EventBus;
+}
+
+const months = Array.from({ length: 12 }, (_, i) =>
+  new Date(2000, i, 1).toLocaleString("en-US", { month: "short" }),
+);
+const daysInMonth = (month: number) =>
+  new Date(Date.UTC(2000, month, 0)).getUTCDate();
+
+function Horizon({ rising }: { rising: boolean }) {
+  return (
+    <svg
+      width="20"
+      height="20"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M2 18h20M5 21h14M3 13l-1-.4m5-3L5.5 8m11.5 1.6L18.5 8M21 13l1-.4" />
+      <path d="M6 17a6 6 0 0 1 12 0" fill="currentColor" fillOpacity=".2" />
+      <path d={rising ? "M12 8V2m-3 3 3-3 3 3" : "M12 2v6m-3-3 3 3 3-3"} />
+    </svg>
+  );
+}
+
+export default function SunlightControl({ map, date, eventBus }: Props) {
+  const [center, setCenter] = useState(() => map.getCenter());
+  const [full, setFull] = useState(false);
+  const [minute, setMinute] = useState(600);
+  const [clock, setClock] = useState("solar");
+  useEffect(() => {
+    const raw = map.getMaplibreMap();
+    const update = () => setCenter(raw.getCenter());
+    raw.on("moveend", update);
+    return () => {
+      raw.off("moveend", update);
+    };
+  }, [map]);
+
+  const month = date.getUTCMonth() + 1,
+    day = date.getUTCDate();
+  const year = new Date().getFullYear();
+  const referenceYear = (m: number, d: number) =>
+    m === 2 && d === 29 ? year - (year % 4) : year;
+  function changeDate(m: number, d: number) {
+    eventBus.setSunExposureDate(
+      new Date(
+        Date.UTC(referenceYear(m, d), m - 1, Math.min(d, daysInMonth(m))),
+      ),
+    );
+  }
+  const { lat, lng } = center.wrap();
+  const timeZone =
+    clock === "device"
+      ? Intl.DateTimeFormat().resolvedOptions().timeZone
+      : null;
+  const solar = useMemo(
+    () => solarDay(referenceYear(month, day), month, day, lat, lng, timeZone),
+    [month, day, lat, lng, timeZone, year],
+  );
+  const { sunrise, sunset, duration, format } = solar;
+  const daylight = sunrise !== null && sunset !== null && sunrise < sunset;
+  const start =
+    full || !daylight ? 0 : Math.max(0, 60 * Math.floor((sunrise - 60) / 60));
+  const end =
+    full || !daylight
+      ? duration
+      : Math.min(duration, 60 * Math.ceil((sunset + 60) / 60));
+  const selected = Math.min(end, Math.max(start, minute));
+  const current = format(selected);
+  const pct = (value: number) => (100 * (value - start)) / (end - start);
+  useEffect(() => {
+    map.setSunPosition(solar.at(selected));
+  }, [map, solar, selected]);
+
+  const events = [
+    { name: "Sunrise", minute: sunrise },
+    { name: "Sunset", minute: sunset },
+  ];
+  const stops = events
+    .filter((e) => e.minute !== null)
+    .sort((a, b) => a.minute! - b.minute!);
+  const dayColor = "#f2aa34",
+    nightColor = "#647c9a";
+  const gradient = [solar.at(start).altitude >= -0.833 ? dayColor : nightColor];
+  for (const stop of stops) {
+    const x = pct(stop.minute!);
+    const rises = stop.name === "Sunrise";
+    gradient.push(
+      (rises ? nightColor : dayColor) + " " + (x - 3) + "%",
+      (rises ? dayColor : nightColor) + " " + (x + 3) + "%",
+    );
+  }
+  gradient.push(solar.at(end).altitude >= -0.833 ? dayColor : nightColor);
+  return (
+    <Paper
+      component="section"
+      elevation={3}
+      aria-label="Sun exposure by time of day"
+      className="sunlight-control"
+      sx={{ typography: "body2" }}
+    >
+      <div className="sunlight-header">
+        <div className="sunlight-date">
+          <select
+            aria-label="Month"
+            value={month}
+            onChange={(e) => changeDate(+e.target.value, day)}
+          >
+            {months.map((m, i) => (
+              <option key={m} value={i + 1}>
+                {m}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Day"
+            value={day}
+            onChange={(e) => changeDate(month, +e.target.value)}
+          >
+            {Array.from({ length: daysInMonth(month) }, (_, i) => (
+              <option key={i}>{i + 1}</option>
+            ))}
+          </select>
+        </div>
+        <div className="sunlight-clock">
+          <output htmlFor="sunlight-time">{current.time}</output>
+          <label title="Time reference">
+            {current.zone}
+            <select
+              aria-label="Time reference"
+              value={clock}
+              onChange={(e) => setClock(e.target.value)}
+            >
+              <option value="solar">Solar time</option>
+              <option value="device">Device time</option>
+            </select>
+          </label>
+        </div>
+        <ToggleButton
+          size="small"
+          value="full"
+          selected={full || !daylight}
+          disabled={!daylight}
+          title={full ? "Focus on daylight" : "Show midnight to midnight"}
+          aria-label="Full day"
+          onChange={() => setFull((v) => !v)}
+          sx={{
+            py: 0.25,
+            px: 0.75,
+            textTransform: "none",
+            fontSize: 12,
+            lineHeight: 1.65,
+          }}
+        >
+          24h
+        </ToggleButton>
+        <IconButton
+          size="small"
+          aria-label="Turn off sun exposure"
+          onClick={() => eventBus.setMapStyleOverlay(null)}
+        >
+          <CloseIcon fontSize="small" />
+        </IconButton>
+      </div>
+      <div className="sunlight-track">
+        <div
+          className="sunlight-bar"
+          style={{
+            background: "linear-gradient(to right," + gradient.join(",") + ")",
+          }}
+        />
+        <input
+          id="sunlight-time"
+          type="range"
+          min={start}
+          max={end}
+          step={1}
+          value={selected}
+          aria-label="Time of day"
+          aria-valuetext={current.time + " " + current.zone}
+          onChange={(e) => setMinute(+e.target.value)}
+        />
+        {events.map(({ name, minute: at }) => {
+          if (at === null) return null;
+          const time = format(at).time;
+          return (
+            <div key={name} className="sunlight-event">
+              <span style={{ left: pct(at) + "%" }} />
+              <button
+                type="button"
+                style={{
+                  left: `clamp(14px, ${stops.length === 2 && Math.abs(pct(stops[0].minute!) - pct(stops[1].minute!)) < 26 ? (at === stops[0].minute ? 30 : 70) : pct(at)}%, calc(100% - 14px))`,
+                }}
+                aria-label={name + " " + time}
+                title={name + " · " + time}
+                onClick={() => setMinute(at)}
+              >
+                <Horizon rising={name === "Sunrise"} />
+                {time}
+              </button>
+            </div>
+          );
+        })}
+        {!stops.length && (
+          <span className="sunlight-polar">
+            {solar.at(720).altitude > 0 ? "Midnight sun" : "Polar night"}
+          </span>
+        )}
+      </div>
+    </Paper>
+  );
+}

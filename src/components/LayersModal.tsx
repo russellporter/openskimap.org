@@ -16,12 +16,19 @@ import {
   RadioGroup,
   Slider,
   TextField,
+  ToggleButtonGroup,
+  ToggleButton,
   Typography,
 } from "@mui/material";
 import { SkiAreaActivity } from "openskidata-format";
 import * as React from "react";
 import MapFilters from "../MapFilters";
-import { MapStyle, MapStyleOverlay, SLOPE_OVERLAY_NAMES } from "../MapStyle";
+import {
+  MapStyle,
+  type MapOverlay,
+  MapStyleOverlay,
+  SLOPE_OVERLAY_NAMES,
+} from "../MapStyle";
 import { Track, readGpxFile } from "../utils/TrackParser";
 import { DownhillCheckbox, NordicCheckbox } from "./Checkbox";
 import EventBus from "./EventBus";
@@ -33,7 +40,7 @@ export interface LayersModalProps {
   open: boolean;
   eventBus: EventBus;
   currentMapStyle: MapStyle;
-  currentMapStyleOverlay: MapStyleOverlay | null;
+  currentMapStyleOverlay: MapOverlay;
   snowcast: boolean;
   tracks: Track[];
   sunExposureDate: Date;
@@ -56,6 +63,8 @@ export const LayersModal: React.FunctionComponent<LayersModalProps> = (
     const value = event.target.value;
     if (value === "snowcast") {
       props.eventBus.requestSnowcast();
+    } else if (value === MapStyleOverlay.SunExposure) {
+      props.eventBus.setMapStyleOverlay("sunlight");
     } else if (value === "none") {
       props.eventBus.setMapStyleOverlay(null);
     } else {
@@ -372,7 +381,9 @@ ${track.coordinates.map(([lon, lat]) => `      <trkpt lat="${lat}" lon="${lon}">
                 value={
                   props.snowcast
                     ? "snowcast"
-                    : props.currentMapStyleOverlay || "none"
+                    : props.currentMapStyleOverlay === "sunlight"
+                      ? MapStyleOverlay.SunExposure
+                      : props.currentMapStyleOverlay || "none"
                 }
                 onChange={handleOverlayChange}
                 sx={{ pl: 1 }}
@@ -383,17 +394,39 @@ ${track.coordinates.map(([lon, lat]) => `      <trkpt lat="${lat}" lon="${lon}">
                   label="None"
                 />
                 {Object.entries(SLOPE_OVERLAY_NAMES).map(([key, name]) => {
-                  const label =
-                    key === MapStyleOverlay.SunExposure
-                      ? `${name} (${props.sunExposureDate.toLocaleDateString("en-US", { month: "short", day: "numeric" })})`
-                      : name;
                   return (
-                    <FormControlLabel
-                      key={key}
-                      value={key}
-                      control={<Radio />}
-                      label={label}
-                    />
+                    <React.Fragment key={key}>
+                      <FormControlLabel
+                        value={key}
+                        control={<Radio />}
+                        label={name}
+                      />
+                      {key === MapStyleOverlay.SunExposure &&
+                        !props.snowcast &&
+                        (props.currentMapStyleOverlay === "sunlight" ||
+                          props.currentMapStyleOverlay === key) && (
+                          <ToggleButtonGroup
+                            aria-label="Sun exposure mode"
+                            exclusive
+                            size="small"
+                            color="primary"
+                            value={props.currentMapStyleOverlay}
+                            sx={{
+                              ml: 4,
+                              mb: 1,
+                              "& button": { textTransform: "none", px: 1.5 },
+                            }}
+                            onChange={(_, mode) => {
+                              if (mode) props.eventBus.setMapStyleOverlay(mode);
+                            }}
+                          >
+                            <ToggleButton value="sunlight">
+                              Time of day
+                            </ToggleButton>
+                            <ToggleButton value={key}>Daily total</ToggleButton>
+                          </ToggleButtonGroup>
+                        )}
+                    </React.Fragment>
                   );
                 })}
                 <FormControlLabel

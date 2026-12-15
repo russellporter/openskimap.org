@@ -1,6 +1,6 @@
 import { SkiAreaActivity } from "openskidata-format";
 import { MapMarker } from "../MapMarker";
-import { MapStyle, MapStyleOverlay } from "../MapStyle";
+import { MapStyle, type MapOverlay } from "../MapStyle";
 import { Track } from "../utils/TrackParser";
 import EventBus from "./EventBus";
 import { loadGeoJSON } from "./GeoJSONLoader";
@@ -84,7 +84,7 @@ export default class StateReducer implements EventBus {
     this.update({ mapStyle: style });
   };
 
-  setMapStyleOverlay = (overlay: MapStyleOverlay | null) => {
+  setMapStyleOverlay = (overlay: MapOverlay) => {
     this.update({
       mapStyleOverlay: overlay,
       snowcast: false,

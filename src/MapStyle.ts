@@ -26,6 +26,11 @@ export const SLOPE_OVERLAY_NAMES: Record<MapStyleOverlay, string> = {
   [MapStyleOverlay.AvalancheSlopeClasses]: "Avalanche Slope Classes",
 };
 
-export function isSlopeOverlay(overlay: MapStyleOverlay | null): boolean {
-  return overlay !== null && Object.values(MapStyleOverlay).includes(overlay);
+// Time of day uses dynamic hillshade and a separate ridge shadow mask.
+export type MapOverlay = MapStyleOverlay | "sunlight" | null;
+
+export function isSlopeOverlay(
+  overlay: MapOverlay,
+): overlay is MapStyleOverlay {
+  return overlay !== null && overlay !== "sunlight";
 }

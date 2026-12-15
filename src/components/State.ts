@@ -1,6 +1,6 @@
 import MapFilters, { defaultMapFilters } from "../MapFilters";
 import { MapMarker } from "../MapMarker";
-import { MapStyle, MapStyleOverlay } from "../MapStyle";
+import { MapStyle, type MapOverlay, MapStyleOverlay } from "../MapStyle";
 import { Track } from "../utils/TrackParser";
 import { SelectedObject } from "./SelectedObject";
 import { getUnitSystem_NonReactive } from "./UnitSystemManager";
@@ -20,7 +20,7 @@ export default interface State {
   legendSection: string | null;
   layersOpen: boolean;
   mapStyle: MapStyle;
-  mapStyleOverlay: MapStyleOverlay | null;
+  mapStyleOverlay: MapOverlay;
   snowcast: boolean;
   snowcastRequest: SnowcastRequest | null;
   mapFilters: MapFilters;
@@ -45,7 +45,7 @@ export interface StateChanges {
   legendSection?: string | null;
   layersOpen?: boolean;
   mapStyle?: MapStyle;
-  mapStyleOverlay?: MapStyleOverlay | null;
+  mapStyleOverlay?: MapOverlay;
   snowcast?: boolean;
   snowcastRequest?: SnowcastRequest | null;
   mapFilters?: MapFilters;
@@ -73,9 +73,11 @@ export function getInitialState(): State {
 
   // Load saved overlay from localStorage, default to Slope
   const savedOverlay = localStorage.getItem("mapStyleOverlay");
-  let mapStyleOverlay: MapStyleOverlay | null = MapStyleOverlay.Slope;
+  let mapStyleOverlay: MapOverlay = MapStyleOverlay.Slope;
 
-  if (savedOverlay === "null" || savedOverlay === null) {
+  if (savedOverlay === "sunlight") {
+    mapStyleOverlay = "sunlight";
+  } else if (savedOverlay === "null" || savedOverlay === null) {
     mapStyleOverlay = null;
   } else if (
     savedOverlay &&
@@ -98,27 +100,10 @@ export function getInitialState(): State {
 
   // Load saved sun exposure date from localStorage, default to January 15th for winter skiing
   const savedSunExposureDate = localStorage.getItem("sunExposureDate");
-  let sunExposureDate: Date;
-
-  if (savedSunExposureDate) {
-    try {
-      sunExposureDate = new Date(savedSunExposureDate);
-      // Validate the date
-      if (isNaN(sunExposureDate.getTime())) {
-        throw new Error("Invalid date");
-      }
-    } catch (e) {
-      // If parsing fails, use default
-      sunExposureDate = new Date();
-      sunExposureDate.setMonth(0); // January
-      sunExposureDate.setDate(15);
-    }
-  } else {
-    // Default to January 15th for winter skiing
-    sunExposureDate = new Date();
-    sunExposureDate.setMonth(0); // January
-    sunExposureDate.setDate(15);
-  }
+  const parsedDate = new Date(savedSunExposureDate ?? "");
+  const sunExposureDate = Number.isNaN(parsedDate.getTime())
+    ? new Date(Date.UTC(new Date().getUTCFullYear(), 0, 15))
+    : parsedDate;
 
   return {
     sidebarOpen: false,

@@ -26,6 +26,7 @@ import { CameraPositionManager } from "./utils/CameraPositionManager";
 import { readGpxFile } from "./utils/TrackParser";
 import "./registerServiceWorker";
 
+const SunlightControl = lazy(() => import("./components/SunlightControl"));
 const Snowcast = lazy(() => import("./weather/Snowcast"));
 
 function initialize() {
@@ -39,6 +40,9 @@ function initialize() {
   );
   const settingsRoot = ReactDOM.createRoot(
     document.getElementById("settings-modal")!,
+  );
+  const sunlightRoot = ReactDOM.createRoot(
+    document.getElementById("sunlight")!,
   );
   const layersRoot = ReactDOM.createRoot(
     document.getElementById("layers-modal")!,
@@ -361,6 +365,29 @@ function initialize() {
             visibleSkiAreasCount={state.visibleSkiAreasCount}
           />
         </Themed>,
+      );
+    }
+
+    if (
+      changes.mapStyleOverlay !== undefined ||
+      changes.snowcast !== undefined ||
+      changes.isDrawingTrack !== undefined ||
+      changes.sunExposureDate !== undefined
+    ) {
+      sunlightRoot.render(
+        state.mapStyleOverlay === "sunlight" &&
+          !state.snowcast &&
+          !state.isDrawingTrack && (
+            <Themed>
+              <Suspense fallback={null}>
+                <SunlightControl
+                  map={map}
+                  date={state.sunExposureDate}
+                  eventBus={store}
+                />
+              </Suspense>
+            </Themed>
+          ),
       );
     }
 

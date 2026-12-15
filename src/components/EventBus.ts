@@ -1,6 +1,6 @@
 import { SkiAreaActivity } from "openskidata-format";
 import { MapMarker } from "../MapMarker";
-import { MapStyle, MapStyleOverlay } from "../MapStyle";
+import { MapStyle, type MapOverlay } from "../MapStyle";
 import { Track } from "../utils/TrackParser";
 import { PanConfig } from "./SelectedObject";
 import { UnitSystem } from "./utils/UnitHelpers";
@@ -21,7 +21,7 @@ export default interface EventBus {
   openLayers(): void;
   closeLayers(): void;
   setMapStyle(style: MapStyle): void;
-  setMapStyleOverlay(overlay: MapStyleOverlay | null): void;
+  setMapStyleOverlay(overlay: MapOverlay): void;
   requestSnowcast(point?: [number, number]): void;
   setSunExposureDate(date: Date): void;
   setUnitSystem(unitSystem: UnitSystem): void;

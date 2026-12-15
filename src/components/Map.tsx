@@ -1,3 +1,4 @@
+import { utcDayOfYear } from "./utils/Sunlight";
 import mlcontour from "maplibre-contour";
 import * as maplibregl from "maplibre-gl";
 import { FeatureType, ViewportHint } from "openskidata-format";
@@ -6,6 +7,7 @@ import MapFilters, { defaultMapFilters } from "../MapFilters";
 import { MapMarker } from "../MapMarker";
 import {
   MAP_STYLE_URLS,
+  type MapOverlay,
   MapStyle,
   MapStyleOverlay,
   isSlopeOverlay,
@@ -60,7 +62,81 @@ export class Map {
   private terrainExaggeration = 1;
   private baseHillshadeExaggeration: Record<string, number> = {};
   private terrainInspectorControl: TerrainInspectorControl | null = null;
-  private currentSlopeOverlay: MapStyleOverlay | null = null;
+  private currentSlopeOverlay: MapOverlay = null;
+  private sunPosition = { altitude: 30, azimuth: 180 };
+
+  private sunlightPaint() {
+    const { altitude, azimuth } = this.sunPosition;
+    // Preserve some relief in twilight while direct light fades below the horizon.
+    const night = Math.min(1, Math.max(0, -altitude / 6));
+    return {
+      "hillshade-method": "basic",
+      "hillshade-illumination-anchor": "map",
+      "hillshade-illumination-direction": azimuth,
+      "hillshade-illumination-altitude": Math.max(0, altitude),
+      "hillshade-shadow-color": `rgb(${Math.round(110 - 49 * night)},${Math.round(137 - 51 * night)},${Math.round(168 - 53 * night)})`,
+      "hillshade-highlight-color": "#ffedc5",
+      "hillshade-exaggeration": 0.48 - night * 0.4,
+    } as const;
+  }
+
+  private shadowTimer?: number;
+  private readonly shadowLayer = "sun-exposure-shadows";
+
+  setSunPosition = (position: { altitude: number; azimuth: number }) => {
+    this.sunPosition = position;
+    if (this.currentSlopeOverlay !== "sunlight") return;
+    if (this.map.getLayer("hillshade")) {
+      const paint = this.sunlightPaint();
+      for (const key of Object.keys(paint) as (keyof typeof paint)[]) {
+        if (this.map.getPaintProperty("hillshade", key) !== paint[key])
+          this.map.setPaintProperty("hillshade", key, paint[key]);
+      }
+    }
+    // Keep scrubbing cheap. Only ray trace after the user settles on a time.
+    if (this.map.getLayer(this.shadowLayer))
+      this.map.removeLayer(this.shadowLayer);
+    if (this.map.getSource(this.shadowLayer))
+      this.map.removeSource(this.shadowLayer);
+    clearTimeout(this.shadowTimer);
+    this.shadowTimer = window.setTimeout(() => {
+      this.shadowTimer = undefined;
+      this.restoreShadows();
+    }, 220);
+  };
+
+  private restoreShadows = () => {
+    const { azimuth, altitude } = this.sunPosition;
+    const id = this.shadowLayer;
+    if (
+      this.currentSlopeOverlay !== "sunlight" ||
+      this.shadowTimer !== undefined ||
+      altitude < 0.01 ||
+      !this.slopeRenderer?.checkSupport() ||
+      this.map.getSource(id)
+    )
+      return;
+    const layers = this.map.getStyle()?.layers;
+    const index = layers?.findIndex((layer) => layer.id === "hillshade") ?? -1;
+    if (!layers || index < 0) return;
+    const url = `slope-terrain://sunExposure/instant/${azimuth.toFixed(3)}/${altitude.toFixed(3)}/${this.demSource.sharedDemProtocolUrl}`;
+    this.map.addSource(id, {
+      type: "raster",
+      tiles: [url],
+      tileSize: 512,
+      minzoom: 10,
+      maxzoom: 14,
+    });
+    this.map.addLayer(
+      {
+        id,
+        type: "raster",
+        source: id,
+        paint: { "raster-opacity": 0.42, "raster-fade-duration": 100 },
+      },
+      layers[index + 1]?.id,
+    );
+  };
 
   private slopeRenderer: SlopeTerrainRenderer | null = null;
   private cameraPositionManager: CameraPositionManager;
@@ -152,6 +228,7 @@ export class Map {
       this.terrainEnabled = true;
     }
 
+    this.map.on("idle", this.restoreShadows);
     this.map.once("load", () => {
       this.loaded = true;
 
@@ -463,6 +540,15 @@ export class Map {
               };
             }
 
+            if (
+              updatedLayer.id === "hillshade" &&
+              this.currentSlopeOverlay === "sunlight"
+            ) {
+              updatedLayer.paint = {
+                ...updatedLayer.paint,
+                ...this.sunlightPaint(),
+              };
+            }
             return updatedLayer;
           });
         };
@@ -608,13 +694,7 @@ export class Map {
               this.slopeRenderer?.sunExposureDate
             ) {
               const date = this.slopeRenderer.sunExposureDate;
-              const dayOfYear =
-                Math.floor(
-                  (date.getTime() -
-                    new Date(date.getFullYear(), 0, 1).getTime()) /
-                    (1000 * 60 * 60 * 24),
-                ) + 1;
-              tileUrl += `/${dayOfYear}`;
+              tileUrl += `/${utcDayOfYear(date)}`;
             }
             tileUrl += `/${this.demSource.sharedDemProtocolUrl}`;
 
@@ -793,7 +873,7 @@ export class Map {
     this.updateVisibleSkiAreasCountUnthrottled,
   );
 
-  setSlopeOverlay = (overlay: MapStyleOverlay | null) => {
+  setSlopeOverlay = (overlay: MapOverlay) => {
     this.waitForMapLoaded(() => {
       if (overlay === this.currentSlopeOverlay) {
         return; // No change needed
@@ -806,6 +886,8 @@ export class Map {
       }
 
       this.currentSlopeOverlay = overlay;
+      clearTimeout(this.shadowTimer);
+      this.shadowTimer = undefined;
 
       // Refresh the style to add/remove the slope terrain layer
       if (this.currentStyle !== null) {
@@ -818,7 +900,7 @@ export class Map {
     return isSlopeOverlay(this.currentSlopeOverlay);
   };
 
-  getCurrentSlopeOverlay = (): MapStyleOverlay | null => {
+  getCurrentSlopeOverlay = (): MapOverlay => {
     return this.currentSlopeOverlay;
   };
 
@@ -859,6 +941,7 @@ export class Map {
   };
 
   private updateHillshadeExaggeration = () => {
+    if (this.currentSlopeOverlay === "sunlight") return;
     const style = this.map.getStyle();
     if (!style) return;
     for (const layer of style.layers) {
