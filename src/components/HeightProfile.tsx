@@ -25,6 +25,7 @@ import {
 } from "openskidata-format";
 import * as React from "react";
 import { Line } from "react-chartjs-2";
+import { cssColor } from "../utils/cssColor";
 import * as UnitHelpers from "./utils/UnitHelpers";
 
 Chart.register(LinearScale);
@@ -355,12 +356,15 @@ export class HeightProfile extends React.Component<
       elevationData.profileGeometry,
     );
 
+    const gridColor = cssColor("--osm-subtle");
+    const axisColor = cssColor("--osm-muted");
+    const lineColor = cssColor("--osm-line");
     const data: ChartData<"line", { x: number; y: number }[]> = {
       datasets: [
         {
           fill: true,
           borderWidth: 2,
-          borderColor: "rgba(0, 0, 0, 0.15)",
+          borderColor: lineColor,
           tension: 0.3, // Add bezier curve tension for smoothing
           // Don't show points on the line, we add our own through a plugin
           pointRadius: 0,
@@ -376,7 +380,7 @@ export class HeightProfile extends React.Component<
               {
                 fill: false,
                 borderWidth: 0,
-                borderColor: "rgba(0, 0, 0, 0)",
+                borderColor: "transparent",
                 pointRadius: 0,
                 pointHitRadius: 16,
                 // Set a lower order value to ensure it appears on top (Chart.js renders lower values on top)
@@ -411,7 +415,7 @@ export class HeightProfile extends React.Component<
             ctx.save();
             ctx.beginPath();
             ctx.arc(x, y, POINT_RADIUS, 0, Math.PI * 2);
-            ctx.strokeStyle = "#000";
+            ctx.strokeStyle = cssColor("--osm-cursor");
             ctx.lineWidth = 2;
             ctx.stroke();
             ctx.restore();
@@ -542,11 +546,13 @@ export class HeightProfile extends React.Component<
                 type: "linear",
                 min: 0,
                 max: distance,
+                border: { color: lineColor },
                 grid: {
                   display: true,
-                  color: "rgba(0,0,0,0.05)",
+                  color: gridColor,
                 },
                 ticks: {
+                  color: axisColor,
                   maxRotation: 0, // Keep labels horizontal
                   autoSkipPadding: 20, // Ensure labels don't overlap
                   callback: (value: any) => {
@@ -564,11 +570,13 @@ export class HeightProfile extends React.Component<
                 suggestedMax:
                   Math.max(elevationData.verticalInMeters, 100) +
                   elevationData.minElevationInMeters,
+                border: { color: lineColor },
                 grid: {
                   display: true,
-                  color: "rgba(0,0,0,0.05)",
+                  color: gridColor,
                 },
                 ticks: {
+                  color: axisColor,
                   callback: (elevation: any) => {
                     return UnitHelpers.heightText(
                       elevation,

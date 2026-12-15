@@ -30,12 +30,24 @@ function icon(status: Status | null) {
     case Status.Proposed:
     case Status.Planned:
     case Status.Construction:
-      return <HelpIcon style={{ ...commonStyle, color: "purple" }} />;
+      return (
+        <HelpIcon
+          style={{ ...commonStyle, color: "var(--osm-status-planned)" }}
+        />
+      );
     case Status.Operating:
-      return <CheckCircleIcon style={{ ...commonStyle, color: "green" }} />;
+      return (
+        <CheckCircleIcon
+          style={{ ...commonStyle, color: "var(--osm-status-operating)" }}
+        />
+      );
     case Status.Abandoned:
     case Status.Disused:
-      return <CancelIcon style={{ ...commonStyle, color: "red" }} />;
+      return (
+        <CancelIcon
+          style={{ ...commonStyle, color: "var(--osm-status-closed)" }}
+        />
+      );
     case null:
       return <HelpIcon style={commonStyle} />;
   }

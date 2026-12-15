@@ -102,7 +102,7 @@ export const SlopeAspectRose: React.FC<{ feature: SkiAreaFeature }> = ({
                   href="https://openskistats.org"
                   target="_blank"
                   rel="noopener noreferrer"
-                  style={{ color: "white" }}
+                  style={{ color: "var(--osm-surface)" }}
                 >
                   OpenSkiStats
                 </Link>

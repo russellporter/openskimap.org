@@ -5,7 +5,7 @@ const StyledChip = styled(Chip)(({ theme }) => ({
   "& .MuiChip-label": {
     paddingLeft: theme.spacing(1),
     paddingRight: theme.spacing(1),
-    color: "white",
+    color: "var(--osm-surface)",
     fontSize: "1.25rem",
   },
   minWidth: "32px",

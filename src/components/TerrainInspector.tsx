@@ -83,7 +83,7 @@ export const TerrainInspector: React.FunctionComponent<Props> = ({
               y1="1"
               x2="10"
               y2="6"
-              stroke="white"
+              stroke="var(--osm-surface)"
               strokeWidth="5"
               strokeLinecap="round"
             />
@@ -92,7 +92,7 @@ export const TerrainInspector: React.FunctionComponent<Props> = ({
               y1="14"
               x2="10"
               y2="19"
-              stroke="white"
+              stroke="var(--osm-surface)"
               strokeWidth="5"
               strokeLinecap="round"
             />
@@ -102,7 +102,7 @@ export const TerrainInspector: React.FunctionComponent<Props> = ({
               y1="10"
               x2="6"
               y2="10"
-              stroke="white"
+              stroke="var(--osm-surface)"
               strokeWidth="5"
               strokeLinecap="round"
             />
@@ -111,7 +111,7 @@ export const TerrainInspector: React.FunctionComponent<Props> = ({
               y1="10"
               x2="19"
               y2="10"
-              stroke="white"
+              stroke="var(--osm-surface)"
               strokeWidth="5"
               strokeLinecap="round"
             />
@@ -121,7 +121,7 @@ export const TerrainInspector: React.FunctionComponent<Props> = ({
               y1="1"
               x2="10"
               y2="6"
-              stroke="black"
+              stroke="var(--osm-cursor)"
               strokeWidth="3"
               strokeLinecap="round"
             />
@@ -130,7 +130,7 @@ export const TerrainInspector: React.FunctionComponent<Props> = ({
               y1="14"
               x2="10"
               y2="19"
-              stroke="black"
+              stroke="var(--osm-cursor)"
               strokeWidth="3"
               strokeLinecap="round"
             />
@@ -140,7 +140,7 @@ export const TerrainInspector: React.FunctionComponent<Props> = ({
               y1="10"
               x2="6"
               y2="10"
-              stroke="black"
+              stroke="var(--osm-cursor)"
               strokeWidth="3"
               strokeLinecap="round"
             />
@@ -149,7 +149,7 @@ export const TerrainInspector: React.FunctionComponent<Props> = ({
               y1="10"
               x2="19"
               y2="10"
-              stroke="black"
+              stroke="var(--osm-cursor)"
               strokeWidth="3"
               strokeLinecap="round"
             />
@@ -164,8 +164,8 @@ export const TerrainInspector: React.FunctionComponent<Props> = ({
           transform: "translateX(-50%)",
           pointerEvents: "none",
           zIndex: 1000,
-          backgroundColor: "rgba(0, 0, 0, 0.6)",
-          color: "white",
+          backgroundColor: "var(--osm-scrim)",
+          color: "var(--osm-surface)",
           padding: "6px 12px",
           borderRadius: 6,
           fontSize: 13,

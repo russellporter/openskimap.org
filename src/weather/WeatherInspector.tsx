@@ -883,7 +883,7 @@ export function WeatherInspector({
                                       CHART_W - CHART_PAD_X - nowX,
                                     )}
                                     height={CHART_H}
-                                    fill="var(--wi-fc-soft)"
+                                    fill="var(--osm-forecast-soft)"
                                     opacity={0.75}
                                   />
                                 )}
@@ -896,7 +896,7 @@ export function WeatherInspector({
                                       CHART_W - CHART_PAD_X - olX,
                                     )}
                                     height={CHART_H}
-                                    fill="var(--wi-ol-soft)"
+                                    fill="var(--osm-outlook-soft)"
                                   />
                                 )}
                                 <line
@@ -904,7 +904,7 @@ export function WeatherInspector({
                                   x2={CHART_W}
                                   y1={CHART_H - 0.5}
                                   y2={CHART_H - 0.5}
-                                  stroke="var(--wi-line)"
+                                  stroke="var(--osm-line)"
                                 />
 
                                 {chart.kind === "bars" ? (
@@ -921,7 +921,7 @@ export function WeatherInspector({
                                         width={3.5}
                                         height={h}
                                         rx={1}
-                                        fill="var(--wi-accent)"
+                                        fill="var(--osm-accent)"
                                       />
                                     );
                                   })
@@ -933,7 +933,7 @@ export function WeatherInspector({
                                         <path
                                           d={d}
                                           fill="none"
-                                          stroke="var(--wi-accent)"
+                                          stroke="var(--osm-accent)"
                                           strokeWidth={1.7}
                                           strokeLinejoin="round"
                                           strokeLinecap="round"
@@ -947,7 +947,7 @@ export function WeatherInspector({
                                           <path
                                             d={d}
                                             fill="none"
-                                            stroke="var(--wi-accent)"
+                                            stroke="var(--osm-accent)"
                                             strokeWidth={1.4}
                                             strokeDasharray="3 2"
                                             opacity={0.7}
@@ -961,7 +961,7 @@ export function WeatherInspector({
                                           <path
                                             d={d}
                                             fill="none"
-                                            stroke="var(--wi-measured)"
+                                            stroke="var(--osm-measured)"
                                             strokeWidth={1.6}
                                             strokeDasharray="2.5 2"
                                           />
@@ -975,7 +975,7 @@ export function WeatherInspector({
                                   x2={cursorX}
                                   y1={0}
                                   y2={CHART_H}
-                                  stroke="var(--wi-ink)"
+                                  stroke="var(--osm-ink)"
                                   strokeWidth={1.25}
                                 />
                                 {curVal != null && (
@@ -983,8 +983,8 @@ export function WeatherInspector({
                                     cx={cursorX}
                                     cy={yOf(curVal)}
                                     r={2.8}
-                                    fill="var(--wi-ink)"
-                                    stroke="#fff"
+                                    fill="var(--osm-ink)"
+                                    stroke="var(--osm-surface)"
                                     strokeWidth={1.2}
                                   />
                                 )}
@@ -1005,7 +1005,9 @@ export function WeatherInspector({
                               <span>
                                 <i
                                   className="weather-inspector-chart-legend-dot"
-                                  style={{ background: "var(--wi-fc-soft)" }}
+                                  style={{
+                                    background: "var(--osm-forecast-soft)",
+                                  }}
                                 />
                                 forecast
                               </span>
@@ -1014,7 +1016,7 @@ export function WeatherInspector({
                               <span>
                                 <i
                                   className="weather-inspector-chart-legend-dot"
-                                  style={{ background: "var(--wi-measured)" }}
+                                  style={{ background: "var(--osm-measured)" }}
                                 />
                                 measured
                               </span>

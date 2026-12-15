@@ -9,7 +9,7 @@ const Root = styled("div")({
   display: "flex",
   justifyContent: "space-between",
   alignItems: "flex-start",
-  background: "white",
+  background: "var(--osm-surface)",
   zIndex: 1,
 });
 

@@ -11,7 +11,8 @@
     "pull": "git pull; yarn install",
     "deploy": "git pull; yarn install",
     "check-types": "tsc --noEmit",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "test": "node --test test/*.test.mjs"
   },
   "author": "Russell Porter",
   "license": "ISC",

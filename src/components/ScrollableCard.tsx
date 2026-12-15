@@ -77,10 +77,10 @@ export const ScrollableCard: React.FunctionComponent<
         style={{
           position: "sticky",
           top: 0,
-          backgroundColor: "white",
+          backgroundColor: "var(--osm-surface)",
           zIndex: 2,
           borderBottom: showHeaderSeparator
-            ? "1px solid rgba(0, 0, 0, 0.12)"
+            ? "1px solid var(--osm-line)"
             : "none",
         }}
       >
@@ -96,10 +96,10 @@ export const ScrollableCard: React.FunctionComponent<
           style={{
             position: "sticky",
             bottom: 0,
-            backgroundColor: "white",
+            backgroundColor: "var(--osm-surface)",
             zIndex: 2,
             borderTop: showFooterSeparator
-              ? "1px solid rgba(0, 0, 0, 0.12)"
+              ? "1px solid var(--osm-line)"
               : "none",
           }}
         >
