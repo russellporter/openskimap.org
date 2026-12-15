@@ -1,5 +1,4 @@
 import { Chip, styled, useTheme } from "@mui/material";
-import { getContrastRatio } from "@mui/material/styles";
 import * as React from "react";
 
 const StyledChip = styled(Chip)(({ theme }) => ({
@@ -17,14 +16,11 @@ export const Badge: React.FunctionComponent<{
   color: string;
 }> = (props) => {
   const theme = useTheme();
-  const { black, white } = theme.palette.common;
+  // The badge fill is a data colour, so in dark mode its text follows the fill.
   const textColor =
     theme.palette.mode === "light"
       ? "var(--osm-surface)"
-      : getContrastRatio(props.color, white) >=
-          getContrastRatio(props.color, black)
-        ? white
-        : black;
+      : theme.palette.getContrastText(props.color);
   return (
     <StyledChip
       label={props.text}
