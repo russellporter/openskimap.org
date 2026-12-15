@@ -35,6 +35,7 @@ import {
   getUnitSystem_NonReactive,
 } from "./UnitSystemManager";
 import { UnitSystem } from "./utils/UnitHelpers";
+import { attachWoodlands } from "./Woodlands";
 
 export class Map {
   private map: maplibregl.Map;
@@ -84,6 +85,7 @@ export class Map {
       attributionControl: false,
       cooperativeGestures: isEmbedded,
     });
+    attachWoodlands(this.map);
     this.markers = [];
     this.searchBarControl = new SearchBarControl(eventBus, isEmbedded);
 
