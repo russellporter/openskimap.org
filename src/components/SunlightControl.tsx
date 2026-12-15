@@ -1,10 +1,20 @@
 import CloseIcon from "@mui/icons-material/Close";
-import { IconButton, Paper, ToggleButton } from "@mui/material";
+import {
+  Box,
+  ButtonBase,
+  IconButton,
+  NativeSelect,
+  Paper,
+  Slider,
+  Stack,
+  ToggleButton,
+  Typography,
+  useTheme,
+} from "@mui/material";
 import { useEffect, useMemo, useState } from "react";
 import type EventBus from "./EventBus";
 import type { Map } from "./Map";
 import { changeSunlightDate, daysInUtcMonth, solarDay } from "./utils/Sunlight";
-import "./SunlightControl.css";
 
 interface Props {
   map: Map;
@@ -83,8 +93,9 @@ export default function SunlightControl({ map, date, eventBus }: Props) {
     map.setSunPosition(solar.at(selected));
   }, [map, solar, selected]);
 
-  const dayColor = "#f2aa34",
-    nightColor = "#647c9a";
+  const { palette } = useTheme();
+  const dayColor = palette.warning.light;
+  const nightColor = palette.info.dark;
   const gradient = [isDaylight(start) ? dayColor : nightColor];
   const positions = crossings.map(({ minute }) => pct(minute));
   for (const [index, { rising }] of crossings.entries()) {
@@ -102,26 +113,41 @@ export default function SunlightControl({ map, date, eventBus }: Props) {
       component="section"
       elevation={3}
       aria-label="Sun exposure by time of day"
-      className="sunlight-control"
-      sx={{ typography: "body2" }}
+      sx={{
+        position: "fixed",
+        zIndex: 2,
+        bottom: 42,
+        left: 10,
+        width: "min(368px, calc(100vw - 64px))",
+        boxSizing: "border-box",
+        p: 1,
+        fontVariantNumeric: "tabular-nums",
+      }}
     >
-      <div className="sunlight-header">
-        <div className="sunlight-date">
-          <select
-            aria-label="Month"
+      <Stack
+        direction="row"
+        sx={{ alignItems: "center", justifyContent: "space-between" }}
+      >
+        <Stack direction="row">
+          <NativeSelect
+            disableUnderline
+            inputProps={{ "aria-label": "Month" }}
             value={month}
             onChange={(e) => changeDate(+e.target.value, day)}
+            sx={{ typography: "body2" }}
           >
             {months.map((m, i) => (
               <option key={m} value={i + 1}>
                 {m}
               </option>
             ))}
-          </select>
-          <select
-            aria-label="Day"
+          </NativeSelect>
+          <NativeSelect
+            disableUnderline
+            inputProps={{ "aria-label": "Day" }}
             value={day}
             onChange={(e) => changeDate(month, +e.target.value)}
+            sx={{ typography: "body2" }}
           >
             {Array.from(
               { length: daysInUtcMonth(date.getUTCFullYear(), month) },
@@ -129,22 +155,60 @@ export default function SunlightControl({ map, date, eventBus }: Props) {
                 <option key={i}>{i + 1}</option>
               ),
             )}
-          </select>
-        </div>
-        <div className="sunlight-clock">
-          <output htmlFor="sunlight-time">{current.time}</output>
-          <label title="Time reference">
+          </NativeSelect>
+        </Stack>
+        <Stack
+          direction={{ xs: "column", sm: "row" }}
+          sx={{
+            alignItems: "center",
+            flex: 1,
+            justifyContent: "center",
+            columnGap: 0.5,
+            whiteSpace: "nowrap",
+          }}
+        >
+          <Typography
+            component="output"
+            htmlFor="sunlight-time"
+            variant="body2"
+            sx={{ fontWeight: "bold" }}
+          >
+            {current.time}
+          </Typography>
+          <Typography
+            component="label"
+            title="Time reference"
+            variant="caption"
+            color="text.secondary"
+            sx={{
+              position: "relative",
+              lineHeight: 1.2,
+              borderBottom: "1px dotted",
+              "&:focus-within": {
+                outline: "2px solid",
+                outlineColor: "primary.main",
+              },
+            }}
+          >
             {current.zone}
-            <select
+            <Box
+              component="select"
               aria-label="Time reference"
               value={clock}
               onChange={(e) => setClock(e.target.value)}
+              sx={{
+                position: "absolute",
+                inset: 0,
+                width: 1,
+                opacity: 0,
+                cursor: "pointer",
+              }}
             >
               <option value="solar">Solar time</option>
               <option value="device">Device time</option>
-            </select>
-          </label>
-        </div>
+            </Box>
+          </Typography>
+        </Stack>
         <ToggleButton
           size="small"
           value="full"
@@ -154,11 +218,10 @@ export default function SunlightControl({ map, date, eventBus }: Props) {
           aria-label="Full day"
           onChange={() => setFull((v) => !v)}
           sx={{
+            typography: "caption",
             py: 0.25,
             px: 0.75,
             textTransform: "none",
-            fontSize: 12,
-            lineHeight: 1.65,
           }}
         >
           24h
@@ -170,37 +233,42 @@ export default function SunlightControl({ map, date, eventBus }: Props) {
         >
           <CloseIcon fontSize="small" />
         </IconButton>
-      </div>
-      <div className="sunlight-track">
-        <div
-          className="sunlight-bar"
-          style={{
-            background: "linear-gradient(to right," + gradient.join(",") + ")",
-          }}
-        />
-        <input
-          id="sunlight-time"
-          type="range"
+      </Stack>
+      <Box sx={{ mx: 1.5 }}>
+        <Slider
+          aria-label="Time of day"
+          getAriaValueText={() => current.time + " " + current.zone}
           min={start}
           max={end}
-          step={1}
           value={selected}
-          aria-label="Time of day"
-          aria-valuetext={current.time + " " + current.zone}
-          onChange={(e) => setMinute(+e.target.value)}
+          track={false}
+          marks={crossings.map(({ minute }) => ({ value: minute }))}
+          onChange={(_, value) => setMinute(value)}
+          slotProps={{
+            input: { id: "sunlight-time" },
+            rail: {
+              style: {
+                background: `linear-gradient(to right, ${gradient.join(",")})`,
+              },
+              sx: { opacity: 1 },
+            },
+            mark: { sx: { height: 16, bgcolor: "text.primary" } },
+          }}
+          sx={{ display: "block", height: 6 }}
         />
-        {crossings.map(({ minute, rising }) => (
-          <span
-            key={`${minute}-${rising}`}
-            className="sunlight-event-mark"
-            style={{ left: pct(minute) + "%" }}
-            aria-hidden="true"
-          />
-        ))}
         {polarCaption ? (
-          <span className="sunlight-polar">{polarCaption}</span>
+          <Typography variant="caption" component="div" align="center">
+            {polarCaption}
+          </Typography>
         ) : (
-          <div className="sunlight-events">
+          <Box
+            sx={{
+              display: "grid",
+              gridAutoFlow: "column",
+              gridAutoColumns: "minmax(0,1fr)",
+              "--event-width": "64px",
+            }}
+          >
             {crossings.map(({ minute, rising }, index) => {
               const { time, zone } = format(minute);
               const name = rising ? "Sunrise" : "Sunset";
@@ -208,12 +276,20 @@ export default function SunlightControl({ map, date, eventBus }: Props) {
               const positionInColumn =
                 positions[index] * crossings.length - index * 100;
               return (
-                <button
-                  key={`${minute}-${rising}`}
-                  type="button"
-                  className={rising ? undefined : "sunlight-sunset"}
+                <ButtonBase
+                  key={minute}
+                  sx={{
+                    typography: "caption",
+                    flexDirection: "column",
+                    justifySelf: "start",
+                    width: "min(100%, var(--event-width))",
+                    borderRadius: 1,
+                    color: "text.secondary",
+                    "& svg": { color: rising ? "warning.dark" : "error.dark" },
+                    "&:hover, &.Mui-focusVisible": { bgcolor: "action.hover" },
+                  }}
                   style={{
-                    marginLeft: `clamp(0px, calc(${positionInColumn}% - var(--event-label-width) / 2), calc(100% - var(--event-label-width)))`,
+                    marginLeft: `clamp(0px, calc(${positionInColumn}% - var(--event-width) / 2), calc(100% - var(--event-width)))`,
                   }}
                   aria-label={`${name} ${time} ${zone}`}
                   title={`${name} · ${time} ${zone}`}
@@ -221,12 +297,12 @@ export default function SunlightControl({ map, date, eventBus }: Props) {
                 >
                   <Horizon rising={rising} />
                   {time}
-                </button>
+                </ButtonBase>
               );
             })}
-          </div>
+          </Box>
         )}
-      </div>
+      </Box>
     </Paper>
   );
 }
