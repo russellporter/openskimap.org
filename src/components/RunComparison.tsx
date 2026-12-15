@@ -7,65 +7,13 @@ import { FeatureType } from "openskidata-format";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import ComparisonLines from "./ComparisonLines";
 import { loadGeoJSON } from "./GeoJSONLoader";
+import { RunSelection, type ComparedRun, maxRuns } from "./RunSelection";
 import type { MapFeature, SelectedObject } from "./SelectedObject";
 import type StateReducer from "./StateReducer";
 import { distanceText, heightText, type UnitSystem } from "./utils/UnitHelpers";
 import "./RunComparison.css";
 
 const ComparisonCharts = lazy(() => import("./ComparisonCharts"));
-const colors = ["#1463df", "#d7520b", "#008472", "#9237c6", "#ce225b"];
-
-export interface ComparedRun {
-  id: string;
-  name: string;
-  resort: string;
-  geometry: GeoJSON.LineString;
-  distance: number;
-  samples: { distance: number; elevation: number; pitch: number }[];
-  color: string;
-}
-
-function profile({
-  properties,
-  geometry,
-}: MapFeature): Omit<ComparedRun, "color"> | null {
-  if (
-    properties.type !== FeatureType.Run ||
-    geometry.type !== "LineString" ||
-    geometry.coordinates.length < 2 ||
-    !properties.elevationProfile
-  )
-    return null;
-  const { heights, resolution } = properties.elevationProfile;
-  if (
-    !Number.isFinite(resolution) ||
-    resolution <= 0 ||
-    heights.length < 2 ||
-    !heights.every(Number.isFinite)
-  )
-    return null;
-  return {
-    id: properties.id,
-    name: properties.name || properties.ref || "Unnamed run",
-    resort: properties.skiAreas
-      .map((a) => a.properties.name)
-      .filter(Boolean)
-      .join(", "),
-    geometry,
-    distance: resolution * (heights.length - 1),
-    samples: heights.map((elevation, i) => {
-      // Pitch is the downhill angle over each horizontal profile interval.
-      const j = Math.min(i, heights.length - 2);
-      return {
-        elevation,
-        distance: i * resolution,
-        pitch:
-          (Math.atan2(heights[j] - heights[j + 1], resolution) * 180) / Math.PI,
-      };
-    }),
-  };
-}
-
 interface Props {
   map: Map;
   store: StateReducer;
@@ -103,57 +51,33 @@ export default function RunComparison({
   const [open, setOpen] = useState(false);
   const [{ runs, message }, setSelection] = useState<Selection>({ runs: [] });
   const [positions, setPositions] = useState<(number | null)[] | null>(null);
-  const generation = useRef(0);
+  const [selection] = useState(
+    () =>
+      new RunSelection(
+        (runs, message) => setSelection({ runs, message }),
+        (target) => {
+          if (Array.isArray(target))
+            map.flyTo({ center: target, zoom: 13, duration: 700 });
+          else focusRun(map, target);
+        },
+      ),
+  );
   const initialSelection = useRef<SelectedObject | null>(null);
   const active = open && !hidden;
 
   useEffect(() => {
     if (!active) return;
-    function choose(feature: MapFeature, toggle: boolean) {
-      const run = profile(feature);
-      if (!run) {
-        const hint = feature.properties.viewportHint;
-        if (!toggle && hint)
-          map.flyTo({ center: hint.center, zoom: 13, duration: 700 });
-        setSelection(({ runs }) => ({
-          runs,
-          message:
-            feature.properties.type === FeatureType.Run
-              ? "This run has no line profile."
-              : "Select a run to compare its profile.",
-        }));
-        return;
-      }
-      if (!toggle) focusRun(map, run.geometry);
-      setPositions(null);
-      setSelection(({ runs }) => {
-        if (runs.some((r) => r.id === run.id)) {
-          return { runs: toggle ? runs.filter((r) => r.id !== run.id) : runs };
-        }
-        const color = colors.find((c) => !runs.some((r) => r.color === c));
-        if (!color)
-          return { runs, message: "Remove a run to compare another." };
-        return { runs: [...runs, { ...run, color }] };
-      });
-    }
-    store.comparisonHandler = async (id, pan, idType) => {
-      const token = generation.current;
-      try {
-        const feature = await loadGeoJSON<MapFeature>(id, idType);
-        if (generation.current === token) choose(feature, !pan);
-      } catch {
-        if (generation.current === token)
-          setSelection(({ runs }) => ({
-            runs,
-            message: "Could not load this run. Try again.",
-          }));
-      }
-    };
+    store.comparisonHandler = (id, pan, idType) =>
+      selection.select(id, Boolean(pan), () =>
+        loadGeoJSON<MapFeature>(id, idType),
+      );
     const selected = initialSelection.current;
     initialSelection.current = null;
     if (selected?.showInfo) {
       if (selected.feature?.properties.type === FeatureType.Run)
-        choose(selected.feature, false);
+        selection.select(selected.feature.properties.id, true, () =>
+          Promise.resolve(selected.feature!),
+        );
       else if (!selected.feature)
         store.comparisonHandler(
           selected.id,
@@ -167,11 +91,11 @@ export default function RunComparison({
     };
     document.addEventListener("keydown", close);
     return () => {
-      generation.current++;
+      selection.cancelPending();
       store.comparisonHandler = null;
       document.removeEventListener("keydown", close);
     };
-  }, [active, map, store]);
+  }, [active, selection, store]);
 
   if (hidden) return null;
   if (!open)
@@ -207,18 +131,11 @@ export default function RunComparison({
           Compare
         </Typography>
         <Typography variant="caption" color="text.secondary">
-          {runs.length} / {colors.length}
+          {runs.length} / {maxRuns}
         </Typography>
         <div style={{ flex: 1 }} />
         {!!runs.length && (
-          <Button
-            size="small"
-            onClick={() => {
-              generation.current++;
-              setPositions(null);
-              setSelection({ runs: [] });
-            }}
-          >
+          <Button size="small" onClick={() => selection.clear()}>
             Clear
           </Button>
         )}
@@ -252,7 +169,7 @@ export default function RunComparison({
           <div className="comparison-run" key={run.id}>
             <button
               type="button"
-              onClick={() => focusRun(map, run.geometry)}
+              onClick={() => selection.focus(run)}
               title={"Show " + run.name + " on the map"}
             >
               <i style={{ background: run.color }} />
@@ -281,12 +198,7 @@ export default function RunComparison({
             <IconButton
               size="small"
               aria-label={"Remove " + run.name}
-              onClick={() => {
-                setPositions(null);
-                setSelection(({ runs }) => ({
-                  runs: runs.filter((r) => r.id !== run.id),
-                }));
-              }}
+              onClick={() => selection.remove(run.id)}
             >
               <CloseIcon fontSize="small" />
             </IconButton>

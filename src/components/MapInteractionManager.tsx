@@ -1,5 +1,6 @@
 import * as maplibregl from "maplibre-gl";
 import { debounce } from "throttle-debounce";
+import { COMPARISON_LINE_LAYER_ID } from "./ComparisonMapLayers";
 import EventBus from "./EventBus";
 export class MapInteractionManager {
   private map: maplibregl.Map;
@@ -63,9 +64,21 @@ export class MapInteractionManager {
     });
   }
 
-  _onClickItemUnthrottled = (e: any) => {
+  _onClickItemUnthrottled = (e: maplibregl.MapLayerMouseEvent) => {
     if (!this.interactionsEnabled) return;
-    this.eventBus.showInfo(e.features[0].properties.id, undefined);
+
+    // Base layers may have registered their click listeners before the overlay.
+    let feature = e.features?.[0];
+    if (
+      feature?.layer.id !== COMPARISON_LINE_LAYER_ID &&
+      this.map.getLayer(COMPARISON_LINE_LAYER_ID)
+    ) {
+      const [comparison] = this.map.queryRenderedFeatures(e.point, {
+        layers: [COMPARISON_LINE_LAYER_ID],
+      });
+      feature = comparison ?? feature;
+    }
+    if (feature) this.eventBus.showInfo(feature.properties.id, undefined);
   };
 
   _onClickItem = debounce(10, this._onClickItemUnthrottled, { atBegin: true });

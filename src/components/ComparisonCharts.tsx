@@ -18,7 +18,7 @@ import {
   type PointerEvent,
 } from "react";
 import { Line } from "react-chartjs-2";
-import type { ComparedRun } from "./RunComparison";
+import type { ComparedRun } from "./RunSelection";
 import {
   closestEquivalent,
   distanceText,
