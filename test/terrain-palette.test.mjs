@@ -104,3 +104,99 @@ test("live switches restore expressions and defaults without mutating the base",
   palette.update(map, true);
   assert.equal(calls.length, 6);
 });
+
+test("dark terrain outlines the uncased dashed runs and removes the outline in light", () => {
+  const width = ["interpolate", ["exponential", 1.1], ["zoom"], 7, 0.25, 22, 6];
+  const layers = [
+    { id: "water", type: "fill", paint: { "fill-color": "#9cf" } },
+    {
+      id: "skitour-runs",
+      type: "line",
+      "source-layer": "runs",
+      filter: ["has", "skitour"],
+      paint: {
+        "line-color": ["get", "color"],
+        "line-dasharray": [3, 6],
+        "line-width": width,
+      },
+    },
+    {
+      id: "downhill-runs",
+      type: "line",
+      "source-layer": "runs",
+      paint: { "line-color": ["get", "color"], "line-width": width },
+    },
+  ];
+  const original = structuredClone(layers);
+  const palette = new TerrainPalette();
+
+  // Light: no extra layer, ski layers untouched.
+  const light = palette.prepare(layers, false);
+  assert.deepEqual(
+    light.map((layer) => layer.id),
+    ["water", "skitour-runs", "downhill-runs"],
+  );
+  assert.deepEqual(light.slice(1), layers.slice(1));
+
+  // Dark: a white outline directly under the dashed run, twice as wide,
+  // with the same dash lengths and the same filter. The run itself is unchanged.
+  const dark = palette.prepare(layers, true);
+  assert.deepEqual(
+    dark.map((layer) => layer.id),
+    ["water", "skitour-runs-outline", "skitour-runs", "downhill-runs"],
+  );
+  const outline = dark[1];
+  assert.deepEqual(outline.filter, ["has", "skitour"]);
+  assert.equal(outline.paint["line-color"], "hsl(0, 0%, 100%)");
+  assert.deepEqual(outline.paint["line-dasharray"], [1.5, 3]);
+  assert.deepEqual(outline.paint["line-width"], [
+    "interpolate",
+    ["exponential", 1.1],
+    ["zoom"],
+    7,
+    0.5,
+    22,
+    12,
+  ]);
+  assert.deepEqual(dark.slice(2), layers.slice(1));
+  assert.deepEqual(layers, original);
+
+  // A live switch adds or removes the outline, once, under its run.
+  const present = new Set(["water", "skitour-runs", "downhill-runs"]);
+  const calls = [];
+  const map = {
+    getLayer: (id) => present.has(id),
+    setPaintProperty: () => {},
+    addLayer: (layer, before) => {
+      present.add(layer.id);
+      calls.push(["add", layer.id, before]);
+    },
+    removeLayer: (id) => {
+      present.delete(id);
+      calls.push(["remove", id]);
+    },
+  };
+  palette.update(map, true);
+  palette.update(map, true);
+  palette.update(map, false);
+  palette.update(map, false);
+  assert.deepEqual(calls, [
+    ["add", "skitour-runs-outline", "skitour-runs"],
+    ["remove", "skitour-runs-outline"],
+  ]);
+});
+
+test("a run whose width or dashes cannot be scaled gets no outline", () => {
+  const layers = [
+    {
+      id: "other-runs",
+      type: "line",
+      "source-layer": "runs",
+      paint: {
+        "line-dasharray": [3, 3],
+        "line-width": ["step", ["zoom"], 1, 12, 2],
+      },
+    },
+  ];
+  assert.deepEqual(new TerrainPalette().prepare(layers, true), layers);
+});

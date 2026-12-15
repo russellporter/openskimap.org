@@ -98,6 +98,44 @@ function darkTerrain(layer: LayerSpecification): LayerSpecification {
   return layer;
 }
 
+// Ski tour and other runs are dashed lines with no casing, unlike downhill and
+// nordic runs. Their blue, black and grey dashes disappear into a dark basemap,
+// so the dark appearance draws a white outline under each dash.
+const uncasedRuns = new Set(["skitour-runs", "other-runs"]);
+const outlineScale = 2;
+
+function scaled(value: unknown, factor: number): unknown {
+  if (typeof value === "number") return value * factor;
+  if (!Array.isArray(value) || value[0] !== "interpolate") return null;
+  const stops = value.slice(3);
+  if (stops.some((stop) => typeof stop !== "number")) return null;
+  return [
+    ...value.slice(0, 3),
+    ...stops.map((stop, index) => (index % 2 ? stop * factor : stop)),
+  ];
+}
+
+// Dash lengths are multiples of the line width, so a line twice as wide needs
+// half the multiples to keep its dashes under the ones it outlines.
+function runOutline(layer: LayerSpecification): LayerSpecification | null {
+  if (layer.type !== "line" || !uncasedRuns.has(layer.id)) return null;
+  const width = scaled(layer.paint?.["line-width"], outlineScale);
+  const dashes = layer.paint?.["line-dasharray"];
+  if (width === null || !Array.isArray(dashes)) return null;
+  if (dashes.some((dash) => typeof dash !== "number")) return null;
+  return {
+    ...layer,
+    id: layer.id + "-outline",
+    paint: {
+      ...layer.paint,
+      "line-color": "hsl(0, 0%, 100%)",
+      "line-opacity": 0.85,
+      "line-width": width,
+      "line-dasharray": dashes.map((dash) => (dash as number) / outlineScale),
+    },
+  } as LayerSpecification;
+}
+
 type PaintArgs = Parameters<MapLibreMap["setPaintProperty"]>;
 
 // Capture the original values, including expressions and omitted defaults,
@@ -109,10 +147,17 @@ export class TerrainPalette {
     day: PaintArgs[2];
     night: PaintArgs[2];
   }[] = [];
+  private outlines: { layer: LayerSpecification; before: string }[] = [];
 
   prepare(layers: LayerSpecification[], dark: boolean) {
     this.changes = [];
-    return layers.map((layer) => {
+    this.outlines = [];
+    return layers.flatMap((layer) => {
+      const outline = runOutline(layer);
+      if (outline) {
+        this.outlines.push({ layer: outline, before: layer.id });
+        return dark ? [outline, layer] : layer;
+      }
       const night = darkTerrain(layer);
       if (night === layer) return layer;
 
@@ -139,9 +184,17 @@ export class TerrainPalette {
   }
 
   update(
-    map: Pick<MapLibreMap, "getLayer" | "setPaintProperty">,
+    map: Pick<
+      MapLibreMap,
+      "getLayer" | "setPaintProperty" | "addLayer" | "removeLayer"
+    >,
     dark: boolean,
   ) {
+    for (const { layer, before } of this.outlines) {
+      const shown = Boolean(map.getLayer(layer.id));
+      if (dark && !shown && map.getLayer(before)) map.addLayer(layer, before);
+      if (!dark && shown) map.removeLayer(layer.id);
+    }
     for (const change of this.changes) {
       if (map.getLayer(change.id))
         map.setPaintProperty(
