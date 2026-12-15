@@ -216,6 +216,7 @@ function initialize() {
         <Themed>
           <RunComparison
             map={map.getMaplibreMap()}
+            loadDemTile={map.loadDemTile}
             store={store}
             unitSystem={state.unitSystem}
             hidden={state.snowcast || state.isDrawingTrack}

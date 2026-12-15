@@ -20,12 +20,13 @@ function feature(id) {
     },
   };
 }
-function fixture() {
+function fixture(refine) {
   const updates = [],
     moves = [];
   const model = new RunSelection(
     (runs, message) => updates.push({ runs, message }),
     (target) => moves.push(target),
+    refine,
   );
   const click = (id) => model.select(id, false, async () => feature(id));
   const current = () => updates.at(-1);
@@ -141,4 +142,68 @@ test("the last sample and gradient use the actual endpoint", () => {
   assert.ok(Math.abs(samples[1].pitch - 45) < 1e-8);
   run.properties.elevationProfile = null;
   assert.equal(profile(run), null);
+});
+
+const refined = [
+  { distance: 0, elevation: 51, pitch: 30 },
+  { distance: 5, elevation: 48, pitch: 32 },
+];
+
+test("refinement updates the stored run once in the same slot and color", async () => {
+  const pending = Promise.withResolvers();
+  const { click, current, updates } = fixture((run) =>
+    run.id === "a" ? pending.promise : Promise.resolve(null),
+  );
+  await click("a");
+  await click("b");
+  const [a, b] = current().runs;
+  assert.equal(a.detail, "profile");
+  assert.deepEqual(a.samples, profile(feature("a")).samples);
+  pending.resolve(refined);
+  await pending.promise;
+  assert.equal(updates.length, 3);
+  assert.deepEqual(current().runs[0], {
+    ...a,
+    detail: "terrain",
+    samples: refined,
+  });
+  assert.equal(current().runs[1], b);
+});
+
+test("removing or clearing aborts refinement and ignores results even after re-adding", async () => {
+  for (const action of ["remove", "clear"]) {
+    const pending = Promise.withResolvers();
+    const signals = [];
+    const { click, model, current, updates } = fixture((_, signal) => {
+      signals.push(signal);
+      return signals.length === 1 ? pending.promise : Promise.resolve(null);
+    });
+    await click("a");
+    assert.equal(signals[0].aborted, false);
+    if (action === "remove") model.remove("a");
+    else model.clear();
+    assert.equal(signals[0].aborted, true);
+    await click("a");
+    const replacement = current();
+    pending.resolve(refined);
+    await pending.promise;
+    assert.equal(updates.length, 3);
+    assert.equal(current(), replacement);
+    assert.equal(current().runs[0].detail, "profile");
+  }
+});
+
+test("a failed or unavailable refinement silently keeps the profile", async () => {
+  const { click, current, updates } = fixture(async (run) => {
+    if (run.id === "a") throw new Error("missing");
+    return null;
+  });
+  await click("a");
+  await click("b");
+  assert.equal(updates.length, 2);
+  assert.equal(current().message, undefined);
+  for (const run of current().runs) {
+    assert.equal(run.detail, "profile");
+    assert.deepEqual(run.samples, profile(feature(run.id)).samples);
+  }
 });

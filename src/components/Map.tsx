@@ -29,6 +29,7 @@ import { SelectedObject } from "./SelectedObject";
 import { panToZoomLevel } from "./SkiAreaInfo";
 import { SlopeTerrainRenderer } from "./SlopeTerrainRenderer";
 import { TerrainInspectorControl } from "./TerrainInspectorControl";
+import type { LoadTile } from "./TerrainProfile";
 import { CameraTarget } from "./URLHistory";
 import {
   addUnitSystemChangeListener_NonReactive,
@@ -734,6 +735,18 @@ export class Map {
 
       this.updateVisibleSkiAreasCountUnthrottled();
     });
+  };
+
+  loadDemTile: LoadTile = async (z, x, y, signal) => {
+    signal.throwIfAborted();
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    signal.addEventListener("abort", abort);
+    try {
+      return await this.demSource.getDemTile(z, x, y, controller);
+    } finally {
+      signal.removeEventListener("abort", abort);
+    }
   };
 
   // Read the unexaggerated DEM, including when the map is in 2D.

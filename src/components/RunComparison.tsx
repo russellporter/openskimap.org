@@ -10,12 +10,14 @@ import { loadGeoJSON } from "./GeoJSONLoader";
 import { RunSelection, type ComparedRun, maxRuns } from "./RunSelection";
 import type { MapFeature, SelectedObject } from "./SelectedObject";
 import type StateReducer from "./StateReducer";
+import { terrainSamples, type LoadTile } from "./TerrainProfile";
 import { distanceText, heightText, type UnitSystem } from "./utils/UnitHelpers";
 import "./RunComparison.css";
 
 const ComparisonCharts = lazy(() => import("./ComparisonCharts"));
 interface Props {
   map: Map;
+  loadDemTile: LoadTile;
   store: StateReducer;
   unitSystem: UnitSystem;
   hidden: boolean;
@@ -60,6 +62,7 @@ function focusRun(
 
 export default function RunComparison({
   map,
+  loadDemTile,
   store,
   unitSystem,
   hidden,
@@ -77,6 +80,8 @@ export default function RunComparison({
             map.flyTo({ center: target, zoom: 13, duration: 700 });
           else focusRun(map, target, panel.current);
         },
+        (run, signal) =>
+          terrainSamples(run.geometry.coordinates, loadDemTile, signal),
       ),
   );
   const initialSelection = useRef<SelectedObject | null>(null);

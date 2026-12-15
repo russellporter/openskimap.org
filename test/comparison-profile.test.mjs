@@ -35,3 +35,24 @@ test("the plotted gradient holds the same pitch as the cursor through each inter
   assert.equal(readingAt(run, 9).pitch, 35);
   assert.equal(readingAt(run, 17).pitch, 35);
 });
+
+test("terrain gradients and cursor readings interpolate between samples", () => {
+  const run = {
+    detail: "terrain",
+    distance: 5,
+    samples: [
+      { distance: 0, pitch: 20, elevation: 100 },
+      { distance: 5, pitch: -10, elevation: 99 },
+    ],
+  };
+  const [terrain, stored] = chartData(
+    [run, { ...run, detail: "profile" }],
+    "pitch",
+    "distance",
+    "finish",
+  ).datasets;
+  assert.equal(terrain.stepped, false);
+  assert.equal(stored.stepped, "before");
+  assert.deepEqual(readingAt(run, 2), { pitch: 8, elevation: 99.6 });
+  assert.deepEqual(readingAt(run, 5), { pitch: -10, elevation: 99 });
+});

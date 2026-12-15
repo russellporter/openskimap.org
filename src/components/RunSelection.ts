@@ -10,6 +10,7 @@ export interface ComparedRun {
   resort: string;
   geometry: GeoJSON.LineString;
   distance: number;
+  detail: "profile" | "terrain";
   samples: { distance: number; elevation: number; pitch: number }[];
   color: string;
 }
@@ -51,6 +52,7 @@ export function profile({
       .join(", "),
     geometry,
     distance: length,
+    detail: "profile",
     samples: heights.map((elevation, i) => {
       // Pitch is the downhill angle over each horizontal profile interval.
       const j = Math.min(i, heights.length - 2);
@@ -76,13 +78,23 @@ type Request = { result?: MapFeature | null; cancel?: () => void };
 export class RunSelection {
   private runs: ComparedRun[] = [];
   private pending = new Map<string, Request>();
+  private refinements = new Map<string, AbortController>();
   private focusId: string | null = null;
   private notify: (runs: ComparedRun[], message?: string) => void;
   private move: (target: GeoJSON.LineString | [number, number]) => void;
+  private refine?: (
+    run: ComparedRun,
+    signal: AbortSignal,
+  ) => Promise<ComparedRun["samples"] | null>;
 
-  constructor(notify: RunSelection["notify"], move: RunSelection["move"]) {
+  constructor(
+    notify: RunSelection["notify"],
+    move: RunSelection["move"],
+    refine?: RunSelection["refine"],
+  ) {
     this.notify = notify;
     this.move = move;
+    this.refine = refine;
   }
 
   focus(run: ComparedRun) {
@@ -98,6 +110,8 @@ export class RunSelection {
 
   clear() {
     this.cancelPending();
+    for (const controller of this.refinements.values()) controller.abort();
+    this.refinements.clear();
     this.runs = [];
     this.notify(this.runs);
   }
@@ -105,6 +119,8 @@ export class RunSelection {
   remove(id: string) {
     this.pending.get(id)?.cancel?.();
     this.pending.delete(id);
+    this.refinements.get(id)?.abort();
+    this.refinements.delete(id);
     const previousRuns = this.runs;
     this.runs = this.runs.filter((run) => run.id !== id);
     this.flush(previousRuns);
@@ -139,6 +155,26 @@ export class RunSelection {
     if (this.pending.get(id) === request) this.flush();
   }
 
+  private async refineRun(run: ComparedRun) {
+    if (!this.refine) return;
+    const controller = new AbortController();
+    this.refinements.set(run.id, controller);
+    let samples;
+    try {
+      samples = await this.refine(run, controller.signal);
+    } catch {
+      return;
+    } finally {
+      if (this.refinements.get(run.id) === controller)
+        this.refinements.delete(run.id);
+    }
+    if (!samples || !this.runs.includes(run)) return;
+    this.runs = this.runs.map((item) =>
+      item === run ? { ...run, samples, detail: "terrain" } : item,
+    );
+    this.notify(this.runs);
+  }
+
   // Fetch concurrently but allocate colors and slots in click order.
   private flush(previousRuns = this.runs) {
     let message: string | undefined;
@@ -166,7 +202,9 @@ export class RunSelection {
         message = "Remove a run to compare another.";
         continue;
       }
-      this.runs = [...this.runs, { ...run, color }];
+      const selected = { ...run, color };
+      this.runs = [...this.runs, selected];
+      this.refineRun(selected);
       if (this.focusId === id) this.move(run.geometry);
     }
     if (this.runs !== previousRuns || message) this.notify(this.runs, message);

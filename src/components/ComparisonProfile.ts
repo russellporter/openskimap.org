@@ -30,12 +30,17 @@ export function readingAt(run: ComparedRun, distance: number) {
 
   const sample = samples[low];
   const next = samples[low + 1];
-  const elevation = next
-    ? sample.elevation +
-      ((distance - sample.distance) / (next.distance - sample.distance)) *
-        (next.elevation - sample.elevation)
-    : sample.elevation;
-  return { elevation, pitch: sample.pitch };
+  if (!next) return { elevation: sample.elevation, pitch: sample.pitch };
+  const fraction =
+    (distance - sample.distance) / (next.distance - sample.distance);
+  return {
+    elevation:
+      sample.elevation + fraction * (next.elevation - sample.elevation),
+    pitch:
+      run.detail === "terrain"
+        ? sample.pitch + fraction * (next.pitch - sample.pitch)
+        : sample.pitch,
+  };
 }
 
 export function chartData(
@@ -60,8 +65,10 @@ export function chartData(
         borderColor: run.color,
         borderWidth: 2,
         pointRadius: 0,
-        // Each gradient sample applies from its coordinate to the next one.
-        stepped: measure === "pitch" ? ("before" as const) : false,
+        stepped:
+          measure === "pitch" && run.detail !== "terrain"
+            ? ("before" as const)
+            : false,
       };
     }),
   };
