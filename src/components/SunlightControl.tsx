@@ -3,7 +3,7 @@ import { IconButton, Paper, ToggleButton } from "@mui/material";
 import { useEffect, useMemo, useState } from "react";
 import type EventBus from "./EventBus";
 import type { Map } from "./Map";
-import { solarDay } from "./utils/Sunlight";
+import { changeSunlightDate, daysInUtcMonth, solarDay } from "./utils/Sunlight";
 import "./SunlightControl.css";
 
 interface Props {
@@ -15,8 +15,6 @@ interface Props {
 const months = Array.from({ length: 12 }, (_, i) =>
   new Date(2000, i, 1).toLocaleString("en-US", { month: "short" }),
 );
-const daysInMonth = (month: number) =>
-  new Date(Date.UTC(2000, month, 0)).getUTCDate();
 
 function Horizon({ rising }: { rising: boolean }) {
   return (
@@ -54,15 +52,8 @@ export default function SunlightControl({ map, date, eventBus }: Props) {
 
   const month = date.getUTCMonth() + 1,
     day = date.getUTCDate();
-  const year = new Date().getFullYear();
-  const referenceYear = (m: number, d: number) =>
-    m === 2 && d === 29 ? year - (year % 4) : year;
   function changeDate(m: number, d: number) {
-    eventBus.setSunExposureDate(
-      new Date(
-        Date.UTC(referenceYear(m, d), m - 1, Math.min(d, daysInMonth(m))),
-      ),
-    );
+    eventBus.setSunExposureDate(changeSunlightDate(date, m, d));
   }
   const { lat, lng } = center.wrap();
   const timeZone =
@@ -70,43 +61,42 @@ export default function SunlightControl({ map, date, eventBus }: Props) {
       ? Intl.DateTimeFormat().resolvedOptions().timeZone
       : null;
   const solar = useMemo(
-    () => solarDay(referenceYear(month, day), month, day, lat, lng, timeZone),
-    [month, day, lat, lng, timeZone, year],
+    () => solarDay(date, lat, lng, timeZone),
+    [date, lat, lng, timeZone],
   );
-  const { sunrise, sunset, duration, format } = solar;
-  const daylight = sunrise !== null && sunset !== null && sunrise < sunset;
+  const { crossings, duration, format, isDaylight, polarCaption } = solar;
+  const [sunrise, sunset] = crossings;
+  const canFocus = crossings.length === 2 && sunrise.rising && !sunset.rising;
   const start =
-    full || !daylight ? 0 : Math.max(0, 60 * Math.floor((sunrise - 60) / 60));
+    full || !canFocus
+      ? 0
+      : Math.max(0, 60 * Math.floor((sunrise.minute - 60) / 60));
   const end =
-    full || !daylight
+    full || !canFocus
       ? duration
-      : Math.min(duration, 60 * Math.ceil((sunset + 60) / 60));
+      : Math.min(duration, 60 * Math.ceil((sunset.minute + 60) / 60));
   const selected = Math.min(end, Math.max(start, minute));
   const current = format(selected);
-  const pct = (value: number) => (100 * (value - start)) / (end - start);
+  const pct = (value: number) =>
+    (100 * (value - start)) / Math.max(1, end - start);
   useEffect(() => {
     map.setSunPosition(solar.at(selected));
   }, [map, solar, selected]);
 
-  const events = [
-    { name: "Sunrise", minute: sunrise },
-    { name: "Sunset", minute: sunset },
-  ];
-  const stops = events
-    .filter((e) => e.minute !== null)
-    .sort((a, b) => a.minute! - b.minute!);
   const dayColor = "#f2aa34",
     nightColor = "#647c9a";
-  const gradient = [solar.at(start).altitude >= -0.833 ? dayColor : nightColor];
-  for (const stop of stops) {
-    const x = pct(stop.minute!);
-    const rises = stop.name === "Sunrise";
+  const gradient = [isDaylight(start) ? dayColor : nightColor];
+  const positions = crossings.map(({ minute }) => pct(minute));
+  for (const [index, { rising }] of crossings.entries()) {
+    const position = positions[index];
+    const before = (position + (positions[index - 1] ?? 0)) / 2;
+    const after = (position + (positions[index + 1] ?? 100)) / 2;
     gradient.push(
-      (rises ? nightColor : dayColor) + " " + (x - 3) + "%",
-      (rises ? dayColor : nightColor) + " " + (x + 3) + "%",
+      `${rising ? nightColor : dayColor} ${Math.max(position - 3, before)}%`,
+      `${rising ? dayColor : nightColor} ${Math.min(position + 3, after)}%`,
     );
   }
-  gradient.push(solar.at(end).altitude >= -0.833 ? dayColor : nightColor);
+  gradient.push(isDaylight(end) ? dayColor : nightColor);
   return (
     <Paper
       component="section"
@@ -133,9 +123,12 @@ export default function SunlightControl({ map, date, eventBus }: Props) {
             value={day}
             onChange={(e) => changeDate(month, +e.target.value)}
           >
-            {Array.from({ length: daysInMonth(month) }, (_, i) => (
-              <option key={i}>{i + 1}</option>
-            ))}
+            {Array.from(
+              { length: daysInUtcMonth(date.getUTCFullYear(), month) },
+              (_, i) => (
+                <option key={i}>{i + 1}</option>
+              ),
+            )}
           </select>
         </div>
         <div className="sunlight-clock">
@@ -155,8 +148,8 @@ export default function SunlightControl({ map, date, eventBus }: Props) {
         <ToggleButton
           size="small"
           value="full"
-          selected={full || !daylight}
-          disabled={!daylight}
+          selected={full || !canFocus}
+          disabled={!canFocus}
           title={full ? "Focus on daylight" : "Show midnight to midnight"}
           aria-label="Full day"
           onChange={() => setFull((v) => !v)}
@@ -196,31 +189,42 @@ export default function SunlightControl({ map, date, eventBus }: Props) {
           aria-valuetext={current.time + " " + current.zone}
           onChange={(e) => setMinute(+e.target.value)}
         />
-        {events.map(({ name, minute: at }) => {
-          if (at === null) return null;
-          const time = format(at).time;
-          return (
-            <div key={name} className="sunlight-event">
-              <span style={{ left: pct(at) + "%" }} />
-              <button
-                type="button"
-                style={{
-                  left: `clamp(14px, ${stops.length === 2 && Math.abs(pct(stops[0].minute!) - pct(stops[1].minute!)) < 26 ? (at === stops[0].minute ? 30 : 70) : pct(at)}%, calc(100% - 14px))`,
-                }}
-                aria-label={name + " " + time}
-                title={name + " · " + time}
-                onClick={() => setMinute(at)}
-              >
-                <Horizon rising={name === "Sunrise"} />
-                {time}
-              </button>
-            </div>
-          );
-        })}
-        {!stops.length && (
-          <span className="sunlight-polar">
-            {solar.at(720).altitude > 0 ? "Midnight sun" : "Polar night"}
-          </span>
+        {crossings.map(({ minute, rising }) => (
+          <span
+            key={`${minute}-${rising}`}
+            className="sunlight-event-mark"
+            style={{ left: pct(minute) + "%" }}
+            aria-hidden="true"
+          />
+        ))}
+        {polarCaption ? (
+          <span className="sunlight-polar">{polarCaption}</span>
+        ) : (
+          <div className="sunlight-events">
+            {crossings.map(({ minute, rising }, index) => {
+              const { time, zone } = format(minute);
+              const name = rising ? "Sunrise" : "Sunset";
+              // Give each label a column and align it with its mark when it fits.
+              const positionInColumn =
+                positions[index] * crossings.length - index * 100;
+              return (
+                <button
+                  key={`${minute}-${rising}`}
+                  type="button"
+                  className={rising ? undefined : "sunlight-sunset"}
+                  style={{
+                    marginLeft: `clamp(0px, calc(${positionInColumn}% - var(--event-label-width) / 2), calc(100% - var(--event-label-width)))`,
+                  }}
+                  aria-label={`${name} ${time} ${zone}`}
+                  title={`${name} · ${time} ${zone}`}
+                  onClick={() => setMinute(minute)}
+                >
+                  <Horizon rising={rising} />
+                  {time}
+                </button>
+              );
+            })}
+          </div>
         )}
       </div>
     </Paper>

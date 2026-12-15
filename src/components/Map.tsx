@@ -679,6 +679,25 @@ export class Map {
           };
         }
 
+        // Imagery styles can omit hillshade. Use a separate copy of the
+        // terrain source so hillshade still works when 3D terrain is enabled.
+        if (
+          this.currentSlopeOverlay === "sunlight" &&
+          !baseStyle.layers.some((layer) => layer.id === "hillshade") &&
+          baseStyle.sources.terrain?.type === "raster-dem"
+        ) {
+          baseStyle.sources.hillshade = { ...baseStyle.sources.terrain };
+          const base = baseStyle.layers.findIndex(
+            (layer) => layer.id === "satellite" || layer.id === "park",
+          );
+          baseStyle.layers.splice(base + 1, 0, {
+            id: "hillshade",
+            type: "hillshade",
+            source: "hillshade",
+            paint: this.sunlightPaint(),
+          });
+        }
+
         // Add slope terrain overlay if enabled
         if (
           isSlopeOverlay(this.currentSlopeOverlay) &&

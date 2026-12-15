@@ -3,6 +3,7 @@ const dayMinutes = 1_440;
 const dayMs = dayMinutes * minuteMs;
 const radians = Math.PI / 180;
 const horizon = -0.833;
+const aboveHorizon = (altitude: number) => altitude >= horizon;
 
 // The date picker and saved ISO date both use a UTC calendar day.
 export function utcDayOfYear(date: Date) {
@@ -16,6 +17,17 @@ export function utcDayOfYear(date: Date) {
 function utcMidnight(year: number, month: number, day: number) {
   const date = new Date(0);
   return date.setUTCFullYear(year, month - 1, day);
+}
+
+export function daysInUtcMonth(year: number, month: number) {
+  return new Date(utcMidnight(year, month + 1, 0)).getUTCDate();
+}
+
+export function changeSunlightDate(date: Date, month: number, day: number) {
+  const year = date.getUTCFullYear();
+  return new Date(
+    utcMidnight(year, month, Math.min(day, daysInUtcMonth(year, month))),
+  );
 }
 
 function dateParts(formatter: Intl.DateTimeFormat, instant: number) {
@@ -82,16 +94,18 @@ function solarCoordinates(instant: number) {
   return { equationOfTime, declination };
 }
 
-/** Solar position and daylight events for a calendar date, with a 1-based month. */
+/** Solar position and daylight events for the saved UTC calendar date. */
 export function solarDay(
-  year: number,
-  month: number,
-  day: number,
+  selectedDate: Date,
   latitude: number,
   longitude: number,
   timeZone: string | null,
 ) {
-  const date = utcMidnight(year, month, day);
+  const date = utcMidnight(
+    selectedDate.getUTCFullYear(),
+    selectedDate.getUTCMonth() + 1,
+    selectedDate.getUTCDate(),
+  );
   const dateFormatter = timeZone
     ? new Intl.DateTimeFormat("en-US", {
         timeZone,
@@ -151,24 +165,34 @@ export function solarDay(
     };
   }
 
-  let sunrise: number | null = null;
-  let sunset: number | null = null;
+  function isDaylight(minute: number) {
+    return aboveHorizon(at(minute).altitude);
+  }
+
+  const crossings: { minute: number; rising: boolean }[] = [];
   let previousAltitude = at(0).altitude;
-  // Check the full civil day, which can contain one crossing near the poles.
+  // Civil days can contain a single crossing near the poles or three on a long day.
   for (let minute = 1; minute <= duration; minute++) {
     const altitude = at(minute).altitude;
-    if (previousAltitude < horizon !== altitude < horizon) {
-      const crossing = Math.round(
-        minute -
-          1 +
-          (horizon - previousAltitude) / (altitude - previousAltitude),
-      );
-      if (altitude > previousAltitude && sunrise === null) sunrise = crossing;
-      if (altitude < previousAltitude && sunset === null) sunset = crossing;
-      if (sunrise !== null && sunset !== null) break;
+    const rising = aboveHorizon(altitude);
+    if (aboveHorizon(previousAltitude) !== rising) {
+      crossings.push({
+        minute: Math.round(
+          minute -
+            1 +
+            (horizon - previousAltitude) / (altitude - previousAltitude),
+        ),
+        rising,
+      });
     }
     previousAltitude = altitude;
   }
 
-  return { duration, sunrise, sunset, at, format };
+  const polarCaption = crossings.length
+    ? null
+    : isDaylight(0)
+      ? "Midnight sun"
+      : "Polar night";
+
+  return { duration, crossings, at, format, isDaylight, polarCaption };
 }

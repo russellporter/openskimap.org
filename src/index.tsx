@@ -375,19 +375,19 @@ function initialize() {
       changes.sunExposureDate !== undefined
     ) {
       sunlightRoot.render(
-        state.mapStyleOverlay === "sunlight" &&
-          !state.snowcast &&
-          !state.isDrawingTrack && (
-            <Themed>
-              <Suspense fallback={null}>
+        state.mapStyleOverlay === "sunlight" && !state.snowcast && (
+          <Themed>
+            <Suspense fallback={null}>
+              <div hidden={state.isDrawingTrack}>
                 <SunlightControl
                   map={map}
                   date={state.sunExposureDate}
                   eventBus={store}
                 />
-              </Suspense>
-            </Themed>
-          ),
+              </div>
+            </Suspense>
+          </Themed>
+        ),
       );
     }
 

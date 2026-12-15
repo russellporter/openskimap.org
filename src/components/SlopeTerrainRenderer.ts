@@ -324,15 +324,20 @@ export class SlopeTerrainRenderer {
     
     bool isTerrainOccluded(vec2 adjustedTexCoord, vec2 texelSize, float centerHeight,
                            float pixelSizeMeters, vec2 sunDir2D, float sunAltitude, bool instant) {
-      int shadowSteps = instant ? 32 : 15;
+      // Keep the original daily sampling pattern. For a single position we
+      // can afford shorter steps across ridges in the detailed DEM.
+      float stepMeters = min(pixelSizeMeters, 64.0);
+      float totalDistance = 0.0;
       float raySlope = tan(sunAltitude);
+      int shadowSteps = instant ? 256 : 15;
       for (int i = 1; i <= shadowSteps; i++) {
-        float sampleIndex = float(i);
-        float totalDistance = 50.0 * (1.0 + sampleIndex * 0.5) * sampleIndex;
         if (instant) {
-          // Sample nearby terrain densely and reach up to 15 km for low sun.
-          float progress = (sampleIndex - 1.0) / float(shadowSteps - 1);
-          totalDistance = min(pixelSizeMeters, 50.0) + 15000.0 * progress * progress * progress;
+          totalDistance += stepMeters;
+          if (totalDistance > 15000.0 || centerHeight + totalDistance * raySlope > 9000.0) break;
+          stepMeters = min(stepMeters * 1.5, max(64.0, pixelSizeMeters));
+        } else {
+          float sampleIndex = float(i);
+          totalDistance = 50.0 * (1.0 + sampleIndex * 0.5) * sampleIndex;
         }
 
         // Position to check
@@ -364,6 +369,7 @@ export class SlopeTerrainRenderer {
 
         // Fall back to low-res if high-res not available or for distant terrain
         if (!foundHeight && u_style == 3) {
+          if (instant) stepMeters = 250.0;
           // Transform from high-res tile coordinates to low-res tile coordinates
           // Both textures use extended padding (3x3 grid) for sun exposure
           // Convert from 3x3 grid coords to single tile coords, then to low-res 3x3 coords
@@ -1463,6 +1469,7 @@ export class SlopeTerrainRenderer {
     z: number,
     x: number,
     y: number,
+    signal: AbortSignal,
   ): Promise<{ width: number; height: number; data: Float32Array } | null> {
     // Fetch center tile + 8 neighbors for 3x3 grid
     const neighbors = [
@@ -1482,6 +1489,9 @@ export class SlopeTerrainRenderer {
     );
 
     const tiles = await Promise.all(tilePromises);
+    // Shared DEM loads may still serve another view. Drop cancelled work
+    // before allocating a 3x3 grid or submitting anything to WebGL.
+    signal.throwIfAborted();
     const centerTile = tiles[4]; // Center at index 4
 
     if (!centerTile) {
@@ -1526,7 +1536,8 @@ export class SlopeTerrainRenderer {
       return;
     }
 
-    maplibregl.addProtocol("slope-terrain", async (params) => {
+    maplibregl.addProtocol("slope-terrain", async (params, { signal }) => {
+      signal.throwIfAborted();
       // Extract style, optional date, and the nested DEM URL.
       // Instant sun exposure carries its angles in an instant/azimuth/altitude prefix.
       const urlMatch = params.url.match(
@@ -1600,8 +1611,10 @@ export class SlopeTerrainRenderer {
       // Get the padded DEM tile data - use extended padding for sun exposure, minimal for others
       const demTile =
         style === MapStyleOverlay.SunExposure
-          ? await this.getExtendedPaddedDemTile(z, x, y)
+          ? await this.getExtendedPaddedDemTile(z, x, y, signal)
           : await this.getMinimalPaddedDemTile(z, x, y);
+
+      signal.throwIfAborted();
 
       // Use fixed coarse terrain zoom for extended shadow casting (only needed for sun exposure)
       const lowResZoom = SlopeTerrainRenderer.COARSE_TERRAIN_ZOOM;
@@ -1623,6 +1636,7 @@ export class SlopeTerrainRenderer {
           lowResZoom,
           lowResX,
           lowResY,
+          signal,
         );
         console.log(
           `Low-res tile loaded:`,
@@ -1633,6 +1647,7 @@ export class SlopeTerrainRenderer {
         lowResDemTile = null;
       }
 
+      signal.throwIfAborted();
       if (!demTile) {
         // Return transparent tile if no data
         const canvas = document.createElement("canvas");
@@ -1644,6 +1659,7 @@ export class SlopeTerrainRenderer {
           const blob = await new Promise<Blob | null>((resolve) =>
             canvas.toBlob(resolve),
           );
+          signal.throwIfAborted();
           if (blob) {
             return { data: await blob.arrayBuffer() };
           }
@@ -1683,6 +1699,7 @@ export class SlopeTerrainRenderer {
         canvas.toBlob(resolve),
       );
 
+      signal.throwIfAborted();
       if (!blob) {
         throw new Error("Failed to create blob");
       }
