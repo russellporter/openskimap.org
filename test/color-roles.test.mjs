@@ -73,8 +73,17 @@ function readRoles(root) {
 const roles = new Set(Object.keys(readRoles(lightRoot)));
 const darkRoles = readRoles(darkRoot);
 const references = /(?:\bvar\(\s*|\bcssColor\(\s*["'])(--osm-[\w-]+)/g;
-const literals =
-  /#(?:[\da-f]{8}|[\da-f]{6}|[\da-f]{3,4})(?![\w-])|\b(?:rgba?|hsla?)\(\s*(?:[-+.\d]|none\b)[^()]*\)/gi;
+const namedColors =
+  "white|black|gr[ae]y|silver|red|maroon|orange|yellow|olive|lime|green|aqua|cyan|teal|blue|navy|fuchsia|magenta|purple|pink|brown|gold|crimson|tomato|coral|salmon|indigo|violet";
+const literals = new RegExp(
+  [
+    String.raw`#(?:[\da-f]{8}|[\da-f]{6}|[\da-f]{3,4})(?![\w-])`,
+    String.raw`\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(\s*(?:[-+.\d]|none\b|from\b|srgb\b|display-p3\b)[^()]*\)`,
+    // A named color after a colon, a quote or a space, on a line that sets a color property
+    String.raw`(?<=(?:color|background|border|outline|fill|stroke|shadow|gradient)[^;\n]*[\s:"'(,])(?:${namedColors})(?![\w-])`,
+  ].join("|"),
+  "gi",
+);
 
 test("light and dark define the same interface color roles", () => {
   assert.ok(roles.size > 0);

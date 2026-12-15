@@ -98,6 +98,7 @@ body {
   top: 0;
   left: 0;
   opacity: 0.8;
+  background: var(--osm-surface);
   background: color-mix(in srgb, var(--osm-ink) 7.5%, var(--osm-surface));
   padding: 4px;
   border-top-right-radius: 4px;
@@ -147,6 +148,7 @@ body {
 
 .operating-status-icon {
   vertical-align: text-top;
+  color: var(--osm-muted);
   color: color-mix(in srgb, var(--osm-muted) 79%, var(--osm-surface));
 }
 
@@ -197,6 +199,7 @@ body {
 .logo-control-link {
   display: inline-block;
   padding: 4px 10px;
+  background: var(--osm-surface-glass);
   background: color-mix(in srgb, var(--osm-surface-glass) 90%, transparent);
   border-radius: 12px;
   text-decoration: none;

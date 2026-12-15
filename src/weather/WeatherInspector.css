@@ -337,6 +337,7 @@
 
 .weather-inspector-over-btn:hover {
   background: var(--osm-accent-soft);
+  border-color: var(--osm-line);
   border-color: color-mix(in srgb, var(--osm-accent) 25%, transparent);
 }
 
@@ -460,6 +461,7 @@
   gap: 6px;
   padding: 5px 10px;
   border-radius: 8px;
+  background: var(--osm-ink);
   background: color-mix(in srgb, var(--osm-ink) 92%, transparent);
   color: var(--osm-surface);
   font:
