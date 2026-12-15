@@ -15,6 +15,7 @@ import {
   CameraPositionManager,
 } from "../utils/CameraPositionManager";
 import { Track } from "../utils/TrackParser";
+import { getAppearance, subscribeAppearance } from "./Appearance";
 import { computeCameraPositionFromHint } from "./CameraPosition";
 import { EsriAttribution } from "./EsriAttribution";
 import EventBus from "./EventBus";
@@ -29,6 +30,7 @@ import { SelectedObject } from "./SelectedObject";
 import { panToZoomLevel } from "./SkiAreaInfo";
 import { SlopeTerrainRenderer } from "./SlopeTerrainRenderer";
 import { TerrainInspectorControl } from "./TerrainInspectorControl";
+import { TerrainPalette } from "./TerrainPalette";
 import { CameraTarget } from "./URLHistory";
 import {
   addUnitSystemChangeListener_NonReactive,
@@ -53,6 +55,7 @@ export class Map {
   private esriAttribution: EsriAttribution | null = null;
   private attributionControl: maplibregl.AttributionControl;
   private geolocateControl: maplibregl.GeolocateControl;
+  private terrainPalette: TerrainPalette | null = null;
   private currentStyle: MapStyle | null = null;
   private currentFilters: MapFilters = defaultMapFilters;
   private terrainEnabled = false;
@@ -84,6 +87,16 @@ export class Map {
       attributionControl: false,
       cooperativeGestures: isEmbedded,
     });
+    let mode = getAppearance().mode;
+    const unsubscribeAppearance = subscribeAppearance(() => {
+      const next = getAppearance().mode;
+      if (next !== mode) {
+        mode = next;
+        this.terrainPalette?.update(this.map, mode === "dark");
+      }
+    });
+    this.map.once("remove", unsubscribeAppearance);
+
     this.markers = [];
     this.searchBarControl = new SearchBarControl(eventBus, isEmbedded);
 
@@ -705,6 +718,15 @@ export class Map {
           });
         });
 
+        // This runs when the new style is applied, including during a style switch.
+        this.terrainPalette =
+          style === MapStyle.Terrain ? new TerrainPalette() : null;
+        if (this.terrainPalette) {
+          baseStyle.layers = this.terrainPalette.prepare(
+            baseStyle.layers,
+            getAppearance().mode === "dark",
+          );
+        }
         return baseStyle;
       },
     });
