@@ -63,7 +63,10 @@ const SearchBar: React.FC<Props> = (props) => {
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const handler = () => setExpanded(true);
+    const handler = () => {
+      setExpanded(true);
+      inputRef.current?.focus();
+    };
     document.addEventListener("expand-search", handler);
     return () => document.removeEventListener("expand-search", handler);
   }, []);

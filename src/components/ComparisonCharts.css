@@ -1,0 +1,79 @@
+.comparison-charts {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.comparison-chart-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 20px;
+  margin-bottom: 4px;
+}
+
+.comparison-chart-label {
+  color: #26374b;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.comparison-chart-position {
+  color: #41556a;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.comparison-chart-plot {
+  position: relative;
+  height: 87px;
+  min-width: 0;
+  border-radius: 6px;
+  background-color: #f7f9fc;
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+
+.comparison-chart-plot-gradient {
+  height: 103px;
+}
+
+.comparison-chart-plot:focus-visible {
+  outline: 2px solid #1976d2;
+  outline-offset: 2px;
+}
+
+.comparison-chart-readings {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  min-height: 18px;
+  color: #26374b;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+}
+
+.comparison-chart-readings > span {
+  text-align: center;
+  white-space: nowrap;
+}
+
+.comparison-chart-readings i {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 3px;
+  border-radius: 50%;
+  vertical-align: 1px;
+}
+
+.comparison-chart-accessible-name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

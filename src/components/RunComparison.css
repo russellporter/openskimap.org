@@ -1,0 +1,82 @@
+.run-comparison {
+  position: fixed;
+  z-index: 2;
+  top: 10px;
+  right: 10px;
+}
+.run-comparison-panel {
+  box-sizing: border-box;
+  width: min(410px, calc(100vw - 20px));
+  max-height: calc(100dvh - 80px);
+  display: flex;
+  flex-direction: column;
+  padding: 6px 14px 12px;
+}
+.comparison-content {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.run-comparison header,
+.comparison-run,
+.comparison-run > button:first-child {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.run-comparison header {
+  min-height: 38px;
+}
+.comparison-run {
+  border-top: 1px solid #e5eaf1;
+}
+.comparison-run > button:first-child {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  color: #213448;
+  border: 0;
+  text-align: left;
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 0;
+  cursor: pointer;
+  gap: 10px;
+}
+.comparison-run > button:first-child:hover strong {
+  text-decoration: underline;
+}
+.comparison-run i {
+  width: 18px;
+  height: 4px;
+  border-radius: 4px;
+}
+.comparison-run span:first-of-type {
+  flex: 1;
+  min-width: 0;
+}
+.comparison-run span:last-of-type {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.comparison-run strong,
+.comparison-run small {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  line-height: 1.35;
+}
+.comparison-run small {
+  color: #53647a;
+  font-size: 11px;
+}
+.comparison-run + .comparison-charts {
+  margin-top: 8px;
+}
+@media (max-width: 900px) {
+  .run-comparison-panel {
+    top: 62px;
+    max-height: min(50dvh, calc(100dvh - 160px));
+  }
+}

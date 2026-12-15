@@ -11,6 +11,7 @@ import { LayersModal } from "./components/LayersModal";
 import { LegalModal } from "./components/LegalModal";
 import { LegendModal } from "./components/LegendModal";
 import { Map } from "./components/Map";
+import RunComparison from "./components/RunComparison";
 import { SettingsModal } from "./components/SettingsModal";
 import Sidebar from "./components/Sidebar";
 import State, { getInitialState, StateChanges } from "./components/State";
@@ -29,6 +30,9 @@ import "./registerServiceWorker";
 const Snowcast = lazy(() => import("./weather/Snowcast"));
 
 function initialize() {
+  const comparisonRoot = ReactDOM.createRoot(
+    document.getElementById("run-comparison")!,
+  );
   const weatherRoot = ReactDOM.createRoot(document.getElementById("snowcast")!);
   const sidebarRoot = ReactDOM.createRoot(document.getElementById("sidebar")!);
   const aboutRoot = ReactDOM.createRoot(
@@ -202,6 +206,23 @@ function initialize() {
       showInfo: state.selectedObject?.showInfo ?? true,
       markers: state.markers,
     });
+
+    if (
+      changes.unitSystem !== undefined ||
+      changes.snowcast !== undefined ||
+      changes.isDrawingTrack !== undefined
+    ) {
+      comparisonRoot.render(
+        <Themed>
+          <RunComparison
+            map={map.getMaplibreMap()}
+            store={store}
+            unitSystem={state.unitSystem}
+            hidden={state.snowcast || state.isDrawingTrack}
+          />
+        </Themed>,
+      );
+    }
 
     if (changes.mapStyle !== undefined) {
       map.setStyle(state.mapStyle);

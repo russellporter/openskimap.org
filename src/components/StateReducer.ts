@@ -14,6 +14,9 @@ export default class StateReducer implements EventBus {
   _state: State;
   updateHandler: (state: State, changes: StateChanges) => void = () => {};
   editMapHandler: (() => void) | null = null;
+  comparisonHandler:
+    | ((id: string, pan: PanConfig | undefined, idType: ObjectIDType) => void)
+    | null = null;
   openSearchHandler: (() => void) | null = null;
 
   constructor(
@@ -192,6 +195,10 @@ export default class StateReducer implements EventBus {
     pan?: PanConfig,
     idType: ObjectIDType = "openskimap",
   ) => {
+    if (this.comparisonHandler) {
+      this.comparisonHandler(id, pan, idType);
+      return;
+    }
     this.update({
       selectedObject: { id, idType, showInfo: true },
       mapFilters: { ...this._state.mapFilters, selectedObjectID: id },
