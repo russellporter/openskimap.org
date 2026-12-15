@@ -1,6 +1,6 @@
 import { MercatorCoordinate, type Map as SkiMap } from "maplibre-gl";
 import type { WoodlandInput } from "./utils/WoodlandSamples";
-import { WoodlandLayer, woodlandMinZoom } from "./WoodlandLayer";
+import { WoodlandLayer, woodlandMinZoom } from "./WoodlandLayer.ts";
 
 // Use the same loaded vector tiles as the terrain style's landcover-wood fill.
 // A missing layer (e.g. satellite) must never cause a new tile request.
@@ -55,16 +55,20 @@ export function attachWoodlands(map: SkiMap) {
   const layer = new WoodlandLayer();
   let worker: Worker | undefined;
   let dirty = true;
-  let failed = false;
+  let unsupported = false;
+  let waitingForRetry = false;
 
-  function stop() {
+  function stopWorker() {
     worker?.terminate();
     worker = undefined;
+  }
+  function stop() {
+    stopWorker();
     if (map.getLayer(layer.id)) map.removeLayer(layer.id);
   }
   function enabled() {
     return (
-      !failed &&
+      !unsupported &&
       map.getZoom() >= woodlandMinZoom &&
       map.getPitch() > 0 &&
       map.getTerrain() &&
@@ -74,34 +78,35 @@ export function attachWoodlands(map: SkiMap) {
     );
   }
 
-  function disable() {
-    failed = true;
-    stop();
-  }
   function invalidate() {
     dirty = true;
     if (!enabled()) stop();
   }
+  function retry() {
+    waitingForRetry = false;
+    invalidate();
+  }
+  function requestFailed() {
+    stopWorker();
+    waitingForRetry = true;
+  }
 
   // Query after the visible tiles settle. Ignore completions from an old
   // viewport and keep the last set visible while panning short distances.
-  map.on("moveend", invalidate);
-  map.on("style.load", invalidate);
+  map.on("moveend", retry);
+  map.on("style.load", retry);
   map.on("terrain", invalidate);
   map.on("sourcedata", ({ sourceId, tile }) => {
     if (tile && (sourceId === "openmaptiles" || sourceId === "openskimap"))
       dirty = true;
   });
-  map.on("remove", () => {
-    worker?.terminate();
-    worker = undefined;
-  });
+  map.on("remove", stopWorker);
   map.on("idle", () => {
     if (!enabled()) {
       stop();
       return;
     }
-    if (!dirty) return;
+    if (!dirty || waitingForRetry || worker || map.isMoving()) return;
     dirty = false;
     const input = visibleWoodland(map);
     if (!input) {
@@ -112,33 +117,36 @@ export function attachWoodlands(map: SkiMap) {
       const before = map.getStyle().layers.find((l) => l.type === "symbol");
       map.addLayer(layer, before?.id);
       if (!layer.supported) {
-        disable();
+        unsupported = true;
+        stop();
         return;
       }
     }
-    worker?.terminate();
     const { center, radius } = input;
-    let request: Worker;
     try {
-      request = new Worker(new URL("./WoodlandWorker.ts", import.meta.url), {
-        type: "module",
-      });
+      const request = new Worker(
+        new URL("./WoodlandWorker.ts", import.meta.url),
+        { type: "module" },
+      );
+      worker = request;
+      request.onmessage = ({ data }: MessageEvent<Float32Array>) => {
+        if (request !== worker) return;
+        stopWorker();
+        if (!enabled()) return;
+        if (dirty || map.isMoving()) {
+          // The map may already have fired idle while the worker was busy.
+          dirty = true;
+          map.triggerRepaint();
+          return;
+        }
+        layer.setTrees(center, radius, data);
+      };
+      request.onerror = request.onmessageerror = () => {
+        if (request === worker) requestFailed();
+      };
+      request.postMessage(input);
     } catch {
-      // A content security policy may prohibit workers in embedded maps.
-      disable();
-      return;
+      requestFailed();
     }
-    worker = request;
-    request.onmessage = ({ data }: MessageEvent<Float32Array>) => {
-      if (request !== worker) return;
-      request.terminate();
-      worker = undefined;
-      if (!dirty && enabled()) layer.setTrees(center, radius, data);
-    };
-    request.onerror = () => {
-      if (request !== worker) return;
-      disable();
-    };
-    request.postMessage(input);
   });
 }

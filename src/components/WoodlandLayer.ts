@@ -9,6 +9,23 @@ const pointSize = 4;
 export const woodlandMinZoom = 13.5;
 const fullZoom = 15.5;
 const heightMapSize = 1024;
+// A 57-vertex mesh stays under a million submitted vertices per frame.
+const maxInstances = 16000;
+
+// The worker sorts seeds in ascending order. Use the first omitted seed
+// as the fade threshold so the cutoff follows the draw budget.
+export function woodlandDrawRange(points: Float32Array, density: number) {
+  const total = points.length / pointSize;
+  let count = 0;
+  let end = Math.min(total, maxInstances);
+  if (end < total) density = Math.min(density, points[end * pointSize + 3]);
+  while (count < end) {
+    const middle = Math.floor((count + end) / 2);
+    if (points[middle * pointSize + 3] < density) count = middle + 1;
+    else end = middle;
+  }
+  return { count, density };
+}
 
 function coniferMesh() {
   const vertices: number[] = [];
@@ -63,6 +80,7 @@ out mediump vec4 color;
 void main() {
   vec2 uv = tree.xy / diameter;
   vec4 dem = textureLod(ground, vec2(uv.x, -uv.y) + 0.5, 0.0);
+  // MapLibre returns surface height in meters, already exaggerated.
   vec4 base = clip * vec4(tree.xy, dem.r, 1.0);
   float projectedHeight = tree.z * pixelsPerMeter / max(base.w, 1.0);
   float visibleDensity = density * mix(0.25, 1.0, smoothstep(1.5, 6.0, projectedHeight));
@@ -112,11 +130,20 @@ function createProgram(gl: WebGL2RenderingContext): WebGLProgram | null {
     }
     gl.shaderSource(shader, source);
     gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+      if (import.meta.env?.DEV)
+        console.warn("Woodland shader", gl.getShaderInfoLog(shader));
+      gl.deleteShader(shader);
+      gl.deleteProgram(program);
+      return null;
+    }
     gl.attachShader(program, shader);
     gl.deleteShader(shader);
   }
   gl.linkProgram(program);
   if (gl.getProgramParameter(program, gl.LINK_STATUS)) return program;
+  if (import.meta.env?.DEV)
+    console.warn("Woodland program", gl.getProgramInfoLog(program));
   gl.deleteProgram(program);
   return null;
 }
@@ -280,17 +307,12 @@ export class WoodlandLayer implements CustomLayerInterface {
         (map.getZoom() - woodlandMinZoom) / (fullZoom - woodlandMinZoom),
       ),
     );
-    const density = 0.2 + zoomFade * 0.92;
+    const { count, density } = woodlandDrawRange(
+      this.points,
+      0.2 + zoomFade * 0.92,
+    );
     const opacity = Math.min(zoomFade * 2, map.getPitch() / 20, 1);
-    if (opacity <= 0) return;
-    let first = 0;
-    let end = this.points.length / pointSize;
-    while (first < end) {
-      const middle = Math.floor((first + end) / 2);
-      if (this.points[middle * pointSize + 3] < density) first = middle + 1;
-      else end = middle;
-    }
-    if (first === 0) return;
+    if (opacity <= 0 || !count) return;
 
     // Compose the local origin in double precision before uploading the matrix.
     const matrix = args.defaultProjectionData.mainMatrix;
@@ -345,7 +367,9 @@ export class WoodlandLayer implements CustomLayerInterface {
       -Math.cos(azimuth) * Math.cos(altitude),
       Math.sin(altitude),
     );
-    gl.drawArraysInstanced(gl.TRIANGLES, 0, this.vertexCount, first);
+    // MapLibre's translucent 3D pass sets premultiplied alpha blending
+    // and LEQUAL depth testing with writes to the shared terrain depth buffer.
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, this.vertexCount, count);
     gl.bindTexture(gl.TEXTURE_2D, null);
     gl.bindVertexArray(null);
   }

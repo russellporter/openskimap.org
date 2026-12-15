@@ -280,7 +280,8 @@ export function sampleWoodland({
       samples[offset + 1] = y;
       samples[offset + 2] = 9 + 20 * random(columns[i], id, 3);
       samples[offset + 3] = random(columns[i], id, 4);
-      order[index] = index++;
+      order[index] = index;
+      index++;
     }
   }
   order.sort((a, b) => samples[4 * a + 3] - samples[4 * b + 3]);
