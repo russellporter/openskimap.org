@@ -305,8 +305,8 @@ export class Map {
     this.map.jumpTo({ center: center, zoom: panToZoomLevel });
   };
 
-  flyTo = (center: maplibregl.LngLatLike) => {
-    this.map.flyTo({ center: center, zoom: panToZoomLevel });
+  flyTo = (center: maplibregl.LngLatLike, zoom: number = panToZoomLevel) => {
+    this.map.flyTo({ center: center, zoom: zoom });
   };
 
   jumpToCamera = (camera: CameraTarget) => {

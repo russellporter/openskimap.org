@@ -392,6 +392,10 @@ function initialize() {
       map.flyTo([coordinates[0], coordinates[1]]);
     }
 
+    if (changes.flyToTarget !== undefined) {
+      map.flyTo(changes.flyToTarget.center, changes.flyToTarget.zoom);
+    }
+
     if (changes.unitSystem !== undefined) {
       setUnitSystem(changes.unitSystem);
     }

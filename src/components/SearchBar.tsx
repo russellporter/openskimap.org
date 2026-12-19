@@ -29,6 +29,8 @@ import { API_BASE_URL } from "../Config";
 import { MapMarker } from "../MapMarker";
 import EventBus from "./EventBus";
 import { formattedRunUse } from "./Formatters";
+import { getUnitSystem_NonReactive } from "./UnitSystemManager";
+import * as UnitHelpers from "./utils/UnitHelpers";
 
 interface Props {
   eventBus: EventBus;
@@ -43,10 +45,46 @@ interface State {
   hideResults: boolean;
 }
 
+type GeographicLocationType = "peak" | "city" | "town" | "village";
+type GeographicLocationProperties = {
+  id: string;
+  type: GeographicLocationType;
+  name: string;
+  elevation?: number;
+  country?: string;
+  region?: string;
+};
+type GeographicLocationFeature = GeoJSON.Feature<
+  GeoJSON.Point,
+  GeographicLocationProperties
+>;
+
+function isGeographicLocation(
+  feature: SearchResultData,
+): feature is GeographicLocationFeature {
+  const type = feature.properties.type;
+  return (
+    type === "peak" || type === "city" || type === "town" || type === "village"
+  );
+}
+
+function zoomForLocationType(type: GeographicLocationType): number {
+  switch (type) {
+    case "city":
+      return 10;
+    case "town":
+      return 12;
+    case "village":
+      return 13;
+    case "peak":
+      return 13;
+  }
+}
+
 type CommandResult = { type: "add_marker"; data: MapMarker };
 type LocationResult = {
   type: "location";
-  data: SkiAreaFeature | LiftFeature | RunFeature;
+  data: SkiAreaFeature | LiftFeature | RunFeature | GeographicLocationFeature;
 };
 type Result = CommandResult | LocationResult;
 type SearchResultData = LocationResult["data"];
@@ -186,7 +224,15 @@ const SearchBar: React.FC<Props> = (props) => {
         break;
       case "location":
         const feature = result.data;
-        eventBus.showInfo(feature.properties.id, { animate: true });
+        if (isGeographicLocation(feature)) {
+          const [lon, lat] = feature.geometry.coordinates;
+          eventBus.flyTo(
+            [lon, lat],
+            zoomForLocationType(feature.properties.type),
+          );
+        } else {
+          eventBus.showInfo(feature.properties.id, { animate: true });
+        }
         break;
     }
   };
@@ -244,7 +290,7 @@ const SearchBar: React.FC<Props> = (props) => {
               }}
               sx={{ ml: 1, flex: 1, minWidth: 0 }}
               inputProps={{ style: { textOverflow: "ellipsis" } }}
-              placeholder="Search Ski Areas, Lifts, and Runs"
+              placeholder="Search Ski Areas, Lifts, Runs, Places"
               onChange={(e) => {
                 setState((prevState) => ({ ...prevState, hideResults: false }));
                 updateSearchQuery(e.target.value);
@@ -393,11 +439,50 @@ function getSecondaryText(result: Result): string {
       const lonDirection = longitude >= 0 ? "E" : "W";
       return `Location: ${Math.abs(latitude)}°${latDirection}, ${Math.abs(longitude)}°${lonDirection}`;
     case "location":
-      const properties = result.data.properties;
+      const feature = result.data;
+      if (isGeographicLocation(feature)) {
+        return [
+          getGeographicLocationDetails(feature.properties),
+          getGeographicLocationRegion(feature.properties),
+        ]
+          .filter(isString)
+          .join(" - ");
+      }
+      const properties = feature.properties;
       return [getFeatureDetails(properties), getLocation(properties)]
         .filter(isString)
         .join(" - ");
   }
+}
+
+function getGeographicLocationDetails(
+  properties: GeographicLocationProperties,
+): string {
+  switch (properties.type) {
+    case "peak":
+      if (properties.elevation !== undefined) {
+        const eleText = UnitHelpers.heightText(
+          properties.elevation,
+          getUnitSystem_NonReactive(),
+          true,
+        );
+        return `Mountain Peak (${eleText})`;
+      }
+      return "Mountain Peak";
+    case "city":
+      return "City";
+    case "town":
+      return "Town";
+    case "village":
+      return "Village";
+  }
+}
+
+function getGeographicLocationRegion(
+  properties: GeographicLocationProperties,
+): string | null {
+  const parts = [properties.region, properties.country].filter(isString);
+  return parts.length > 0 ? parts.join(", ") : null;
 }
 
 function getFeatureDetails(

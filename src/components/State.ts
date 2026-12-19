@@ -52,6 +52,7 @@ export interface StateChanges {
   selectedObject?: SelectedObject | null;
   markers?: MapMarker[];
   latestMarker?: MapMarker;
+  flyToTarget?: { center: [number, number]; zoom?: number };
   tracks?: Track[];
   visibleSkiAreasCount?: number;
   unitSystem?: UnitHelpers.UnitSystem;

@@ -31,6 +31,7 @@ export default interface EventBus {
   setMinimumRunLength(runLength: number): void;
   setVisibleSkiAreasCount(count: number): void;
   addMarker(marker: MapMarker): void;
+  flyTo(center: [number, number], zoom?: number): void;
   addTrack(track: Track): void;
   removeTrack(trackId: string): void;
   startDrawingTrack(): void;

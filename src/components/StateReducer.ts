@@ -260,6 +260,13 @@ export default class StateReducer implements EventBus {
     });
   }
 
+  flyTo = (center: [number, number], zoom?: number): void => {
+    this.update({
+      flyToTarget: { center, zoom },
+      selectedObject: null,
+    });
+  };
+
   addTrack = (track: Track) => {
     const newTracks = [...this._state.tracks, track];
     this.update({ tracks: newTracks });
