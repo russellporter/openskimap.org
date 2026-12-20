@@ -41,6 +41,7 @@ export interface HeightProfileProps {
 }
 
 interface OverlayData {
+  distance: number;
   elevation: number;
   slopeDegrees: number;
   slopePercent: number;
@@ -64,6 +65,7 @@ export class HeightProfile extends React.Component<
   HeightProfileState
 > {
   private marker: maplibregl.Marker | null = null;
+  private chartWidth = 0;
   private highlightPixelCoords: { x: number; y: number } | null = null;
   private chartHoverPixelCoords: { x: number; y: number } | null = null;
 
@@ -240,10 +242,12 @@ export class HeightProfile extends React.Component<
     }
 
     let position = ((x - left) / (right - left)) * distance;
+    // A zero-length slice at the start or an exact vertex is not a valid line.
+    // Use the first point of a short slice starting at the hovered distance.
     let line = turfLineSliceAlong(
       this.props.elevationData.profileGeometry,
       position,
-      position,
+      Math.min(position + 1, distance),
       {
         units: "meters",
       },
@@ -270,6 +274,7 @@ export class HeightProfile extends React.Component<
 
     this.setState({
       overlayData: {
+        distance: position,
         elevation,
         slopeDegrees: slope.degrees,
         slopePercent: slope.percent,
@@ -400,6 +405,7 @@ export class HeightProfile extends React.Component<
       {
         id: "customPointStyle",
         afterDraw: function (chart) {
+          that.chartWidth = chart.width;
           const datasets = chart.data.datasets;
           if (!datasets) return;
 
@@ -493,6 +499,7 @@ export class HeightProfile extends React.Component<
         highlightPositionX,
       );
       mapHoverOverlay = {
+        distance: highlightPositionX,
         elevation,
         slopeDegrees: slope.degrees,
         slopePercent: slope.percent,
@@ -503,6 +510,8 @@ export class HeightProfile extends React.Component<
 
     // Use chart-hover overlay if available, otherwise map-hover overlay
     const overlayData = this.state.overlayData ?? mapHoverOverlay;
+    const showOnLeft =
+      overlayData !== null && overlayData.pixelX > this.chartWidth / 2;
 
     let that = this;
     return (
@@ -587,18 +596,21 @@ export class HeightProfile extends React.Component<
           <div
             className="height-profile-overlay"
             style={{
-              left:
-                overlayData.pixelX > 200
-                  ? overlayData.pixelX - 10
-                  : overlayData.pixelX + 10,
-              top: overlayData.pixelY - 40,
-              transform:
-                overlayData.pixelX > 200
-                  ? "translateX(-100%)"
-                  : "translateX(0)",
+              left: overlayData.pixelX + (showOnLeft ? -10 : 10),
+              top: Math.max(0, overlayData.pixelY - 40),
+              transform: showOnLeft ? "translateX(-100%)" : undefined,
             }}
           >
             <div>
+              From start:{" "}
+              {UnitHelpers.distanceText({
+                distanceInMeters: overlayData.distance,
+                unitSystem,
+                withSpace: true,
+              })}
+            </div>
+            <div>
+              Elevation:{" "}
               {UnitHelpers.heightText(overlayData.elevation, unitSystem, true)}
             </div>
             <div>
