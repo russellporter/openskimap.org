@@ -14,6 +14,7 @@ import type StateReducer from "../components/StateReducer";
 import {
   REGIONS,
   inArea,
+  regionAt,
   regionInView,
   loadManifest,
   type Manifest,
@@ -86,9 +87,7 @@ export default function Snowcast({
   const [hoverByte, setHoverByte] = useState<number | null>(null);
   const renderer = useRef<WeatherMap | null>(null);
   const point = request?.point;
-  const target = point
-    ? REGIONS.find((r) => inArea(r, point[0], point[1]))
-    : region;
+  const target = point ? regionAt(point[0], point[1]) : region;
   const close = () => store.setSnowcast(false);
   const cancel = () => store.setSnowcast(active);
 
@@ -211,7 +210,7 @@ export default function Snowcast({
     if (!active || drawing || featureOpen) return;
     const click = (event: MapMouseEvent) => {
       const { lng, lat } = event.lngLat.wrap();
-      const hit = REGIONS.find((r) => inArea(r, lng, lat));
+      const hit = regionAt(lng, lat);
       if (!hit) {
         select(null);
         return;

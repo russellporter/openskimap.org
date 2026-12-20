@@ -182,6 +182,10 @@ export function inArea(region: Region, lng: number, lat: number): boolean {
     : inBounds(region.bounds, lng, lat);
 }
 
+export function regionAt(lng: number, lat: number): Region | undefined {
+  return REGIONS.find((r) => inArea(r, lng, lat));
+}
+
 export function inManifestArea(
   manifest: Manifest,
   lng: number,
@@ -195,7 +199,7 @@ export function inManifestArea(
 
 export function regionInView(map: MapLibreMap): Region | undefined {
   const center = map.getCenter();
-  const under = REGIONS.find((r) => inArea(r, center.lng, center.lat));
+  const under = regionAt(center.lng, center.lat);
   if (under) return under;
 
   const bounds = map.getBounds();

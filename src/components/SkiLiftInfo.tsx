@@ -11,7 +11,7 @@ import * as React from "react";
 import { Badge } from "./Badge";
 import { CardHeader } from "./CardHeader";
 import EventBus from "./EventBus";
-import { getWebsiteActions, ConditionsAction } from "./FeatureActions";
+import { getConditionsAction, getWebsiteActions } from "./FeatureActions";
 import { ScrollableCard } from "./ScrollableCard";
 import { SourceSummary } from "./SourceSummary";
 import { StatusIcon } from "./StatusIcon";
@@ -29,7 +29,11 @@ export const SkiLiftInfo: React.FunctionComponent<{
     return getLiftElevationData(props.feature);
   }, [props.feature]);
 
-  const actions = getWebsiteActions(properties.websites);
+  const conditionsAction = getConditionsAction(props.feature, props.eventBus);
+  const actions = [
+    ...(conditionsAction ? [conditionsAction] : []),
+    ...getWebsiteActions(properties.websites),
+  ];
   return (
     <ScrollableCard
       width={props.width}
@@ -43,10 +47,9 @@ export const SkiLiftInfo: React.FunctionComponent<{
         />
       }
       footer={
-        <CardActions sx={{ flexWrap: "wrap" }}>
-          <ConditionsAction feature={props.feature} eventBus={props.eventBus} />
-          {actions}
-        </CardActions>
+        actions.length > 0 ? (
+          <CardActions sx={{ flexWrap: "wrap" }}>{actions}</CardActions>
+        ) : undefined
       }
     >
       <Typography gutterBottom variant="h5" component="h2">
