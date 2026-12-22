@@ -189,6 +189,14 @@ describe("computePaddedBoundingBox and isPointInBoundingBox", () => {
     assert.equal(isPointInBoundingBox(-106.81 + 0.0058, 39.19, bbox), false);
   });
 
+  it("accepts points on another copy of the world", () => {
+    const bbox = computePaddedBoundingBox(runLine, 250);
+    assert.ok(bbox !== null);
+    assert.equal(isPointInBoundingBox(-106.815 + 360, 39.185, bbox), true);
+    assert.equal(isPointInBoundingBox(-106.815 - 360, 39.185, bbox), true);
+    assert.equal(isPointInBoundingBox(-106.7 + 360, 39.185, bbox), false);
+  });
+
   it("clamps latitude cosine safely near polar coordinates", () => {
     const polarLine: GeoJSON.LineString = {
       type: "LineString",

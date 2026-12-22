@@ -703,14 +703,17 @@ export class HeightProfile extends React.Component<
 
   // Marker management
   clearMarker = () => {
-    this.removeMapMarker();
     if (this.chartHoverPixelCoords !== null) {
       this.chartHoverPixelCoords = null;
+      // Drawing can apply a pending chart resize, which replays the last hover
+      // event and restores the hover. Draw first so the cleanup below wins.
       this.chartRef.current?.draw();
-    }
-    if (this.state.overlayData !== null) {
+      this.chartHoverPixelCoords = null;
+      this.setState({ overlayData: null });
+    } else if (this.state.overlayData !== null) {
       this.setState({ overlayData: null });
     }
+    this.removeMapMarker();
   };
 
   markPositionOnMap = (position: maplibregl.LngLat | null) => {

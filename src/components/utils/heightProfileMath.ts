@@ -61,9 +61,12 @@ export function isPointInBoundingBox(
   lat: number,
   bbox: BoundingBox,
 ): boolean {
+  // The map reports longitudes beyond ±180 when it shows the antimeridian.
+  const centerLng = (bbox.minLng + bbox.maxLng) / 2;
+  const wrappedLng = lng + 360 * Math.round((centerLng - lng) / 360);
   return (
-    lng >= bbox.minLng &&
-    lng <= bbox.maxLng &&
+    wrappedLng >= bbox.minLng &&
+    wrappedLng <= bbox.maxLng &&
     lat >= bbox.minLat &&
     lat <= bbox.maxLat
   );
