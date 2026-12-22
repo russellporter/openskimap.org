@@ -733,18 +733,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@turf/bearing@npm:7.5.1":
-  version: 7.5.1
-  resolution: "@turf/bearing@npm:7.5.1"
-  dependencies:
-    "@turf/helpers": "npm:7.5.1"
-    "@turf/invariant": "npm:7.5.1"
-    "@types/geojson": "npm:^7946.0.10"
-    tslib: "npm:^2.8.1"
-  checksum: 10/69285607b0a8ecae5207819170fe7cf94c3e2bf6e0631afdca2ee825d3dfe66a8f0174963768138e67c7b5ab6fcf1e20c73032f1d7941a99a81ab3fc5cc5895d
-  languageName: node
-  linkType: hard
-
 "@turf/boolean-point-in-polygon@npm:^7.4.0":
   version: 7.4.0
   resolution: "@turf/boolean-point-in-polygon@npm:7.4.0"
@@ -791,18 +779,6 @@ __metadata:
     "@types/geojson": "npm:^7946.0.10"
     tslib: "npm:^2.8.1"
   checksum: 10/aa6c630e40f2eebca96cd9cf623337c3941c7ca24127e60a70f95d70fd4f25a029664832ffcec4a83186a112c5d5b9653526ff8757b4acd86dc97140ddfc4e24
-  languageName: node
-  linkType: hard
-
-"@turf/destination@npm:7.5.1":
-  version: 7.5.1
-  resolution: "@turf/destination@npm:7.5.1"
-  dependencies:
-    "@turf/helpers": "npm:7.5.1"
-    "@turf/invariant": "npm:7.5.1"
-    "@types/geojson": "npm:^7946.0.10"
-    tslib: "npm:^2.8.1"
-  checksum: 10/9108aed4dc31ce3c944aa852241a3bbf9bf24b63cba7caf9f408dc42042b5a477f373422b4280c0d73df64cf45abe0c8649d901bd37cd25da8b066b3bf03e7bd
   languageName: node
   linkType: hard
 
@@ -910,20 +886,6 @@ __metadata:
     "@types/geojson": "npm:^7946.0.10"
     tslib: "npm:^2.8.1"
   checksum: 10/d5cc99e3907735d8d5763dd263d552797096e6e3e192e9830045e9ffae9f9ecf34807893a6d4cc4d749662a37385edfebbd820e2f2a8b01983beedbefc8309a4
-  languageName: node
-  linkType: hard
-
-"@turf/line-slice-along@npm:^7.5.1":
-  version: 7.5.1
-  resolution: "@turf/line-slice-along@npm:7.5.1"
-  dependencies:
-    "@turf/bearing": "npm:7.5.1"
-    "@turf/destination": "npm:7.5.1"
-    "@turf/distance": "npm:7.5.1"
-    "@turf/helpers": "npm:7.5.1"
-    "@types/geojson": "npm:^7946.0.10"
-    tslib: "npm:^2.8.1"
-  checksum: 10/f7f668d8a1cd0d4b879f1ae648a8cc58932dcb38267cfb02106e3e5669c71fb3d26a0eec43f1f202bb0bf4391d1e836bfbd4067b517a489cf1b23266c43b6095
   languageName: node
   linkType: hard
 
@@ -1809,7 +1771,6 @@ __metadata:
     "@turf/centroid": "npm:^7.5.1"
     "@turf/distance": "npm:^7.5.1"
     "@turf/helpers": "npm:^7.5.1"
-    "@turf/line-slice-along": "npm:^7.5.1"
     "@turf/nearest-point-on-line": "npm:^7.5.1"
     "@types/geojson": "npm:^7946.0.16"
     "@types/node": "npm:^26.6.12"
