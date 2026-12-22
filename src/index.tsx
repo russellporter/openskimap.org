@@ -1,10 +1,11 @@
 import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
-import { lazy, Suspense } from "react";
+import { lazy } from "react";
 import * as ReactDOM from "react-dom/client";
 import { editMap } from "./components/ExternalURLOpener";
 import { LayersControl } from "./components/LayersControl";
+import { LazyOverlay } from "./components/LazyOverlay";
 import { Map } from "./components/Map";
 import State, { getInitialState, StateChanges } from "./components/State";
 import StateReducer from "./components/StateReducer";
@@ -15,6 +16,7 @@ import { getURLState, updateURL } from "./components/URLHistory";
 import { updatePageMetadata } from "./components/utils/PageMetadata";
 import "./index.css";
 import { CameraPositionManager } from "./utils/CameraPositionManager";
+import { preloadFeatures } from "./preloadFeatures";
 import "./registerServiceWorker";
 
 const AboutModal = lazy(() =>
@@ -90,24 +92,15 @@ function initialize() {
     return false;
   }
 
+  // Once opened, dialogs stay mounted so that they can animate when closing.
+  const openedOverlays = new Set<string>();
+  function hasOpened(name: string, open: boolean): boolean {
+    if (open) openedOverlays.add(name);
+    return openedOverlays.has(name);
+  }
+
   function renderOverlays(state: State) {
     const showSnowcast = Boolean(state.snowcast || state.snowcastRequest);
-    const hasActiveOverlay =
-      showSnowcast ||
-      state.sidebarOpen ||
-      state.aboutInfoOpen ||
-      state.legalOpen ||
-      state.legendOpen ||
-      state.settingsOpen ||
-      state.layersOpen ||
-      state.isDrawingTrack ||
-      isDraggingFile;
-
-    if (!hasActiveOverlay) {
-      overlaysRoot.render(null);
-      return;
-    }
-
     const trackLength = state.isDrawingTrack
       ? calculateDrawingTrackLength(state.drawingTrackCoordinates)
       : 0;
@@ -115,7 +108,7 @@ function initialize() {
     overlaysRoot.render(
       <Themed>
         {showSnowcast && (
-          <Suspense fallback={null}>
+          <LazyOverlay>
             <Snowcast
               elevationAt={map.elevationAt}
               map={map.getMaplibreMap()}
@@ -125,35 +118,35 @@ function initialize() {
               drawing={state.isDrawingTrack}
               featureOpen={!!state.selectedObject?.showInfo}
             />
-          </Suspense>
+          </LazyOverlay>
         )}
-        {state.sidebarOpen && (
-          <Suspense fallback={null}>
+        {hasOpened("sidebar", state.sidebarOpen) && (
+          <LazyOverlay>
             <Sidebar eventBus={store} open={state.sidebarOpen} />
-          </Suspense>
+          </LazyOverlay>
         )}
-        {state.aboutInfoOpen && (
-          <Suspense fallback={null}>
+        {hasOpened("aboutInfo", state.aboutInfoOpen) && (
+          <LazyOverlay>
             <AboutModal eventBus={store} open={state.aboutInfoOpen} />
-          </Suspense>
+          </LazyOverlay>
         )}
-        {state.legalOpen && (
-          <Suspense fallback={null}>
+        {hasOpened("legal", state.legalOpen) && (
+          <LazyOverlay>
             <LegalModal eventBus={store} open={state.legalOpen} />
-          </Suspense>
+          </LazyOverlay>
         )}
-        {state.legendOpen && (
-          <Suspense fallback={null}>
+        {hasOpened("legend", state.legendOpen) && (
+          <LazyOverlay>
             <LegendModal
               eventBus={store}
               open={state.legendOpen}
               mapCenter={map.getCenter()}
               section={state.legendSection}
             />
-          </Suspense>
+          </LazyOverlay>
         )}
-        {state.settingsOpen && (
-          <Suspense fallback={null}>
+        {hasOpened("settings", state.settingsOpen) && (
+          <LazyOverlay>
             <SettingsModal
               eventBus={store}
               open={state.settingsOpen}
@@ -161,10 +154,10 @@ function initialize() {
               terrainInspectorEnabled={state.terrainInspectorEnabled}
               terrainExaggeration={state.terrainExaggeration}
             />
-          </Suspense>
+          </LazyOverlay>
         )}
-        {state.layersOpen && (
-          <Suspense fallback={null}>
+        {hasOpened("layers", state.layersOpen) && (
+          <LazyOverlay>
             <LayersModal
               eventBus={store}
               open={state.layersOpen}
@@ -176,22 +169,22 @@ function initialize() {
               mapFilters={state.mapFilters}
               visibleSkiAreasCount={state.visibleSkiAreasCount}
             />
-          </Suspense>
+          </LazyOverlay>
         )}
         {state.isDrawingTrack && (
-          <Suspense fallback={null}>
+          <LazyOverlay>
             <TrackDrawingControls
               eventBus={store}
               isDrawing={state.isDrawingTrack}
               pointCount={state.drawingTrackCoordinates.length}
               trackLength={trackLength}
             />
-          </Suspense>
+          </LazyOverlay>
         )}
         {isDraggingFile && (
-          <Suspense fallback={null}>
+          <LazyOverlay>
             <GpxDropZone visible={isDraggingFile} />
-          </Suspense>
+          </LazyOverlay>
         )}
       </Themed>,
     );
@@ -499,3 +492,5 @@ if (document.readyState === "loading") {
 } else {
   initialize();
 }
+
+preloadFeatures();
