@@ -606,54 +606,54 @@ export class Map {
         }
 
         // Add slope terrain overlay if enabled
-        if (isSlopeOverlay(this.currentSlopeOverlay)) {
-          // The overlay is only set once its renderer has loaded
-          const slopeRenderer = this.slopeRenderer;
-          if (slopeRenderer?.checkSupport()) {
-            // Add slope terrain source with style parameter
-            const sourceName = `slope-terrain-${this.currentSlopeOverlay}`;
-            if (!baseStyle.sources[sourceName]) {
-              // Include date in URL for SunExposure style to enable proper caching
-              let tileUrl = `slope-terrain://${this.currentSlopeOverlay}`;
-              if (
-                this.currentSlopeOverlay === MapStyleOverlay.SunExposure &&
-                slopeRenderer.sunExposureDate
-              ) {
-                const date = slopeRenderer.sunExposureDate;
-                const dayOfYear =
-                  Math.floor(
-                    (date.getTime() -
-                      new Date(date.getFullYear(), 0, 1).getTime()) /
-                      (1000 * 60 * 60 * 24),
-                  ) + 1;
-                tileUrl += `/${dayOfYear}`;
-              }
-              tileUrl += `/${this.demSource.sharedDemProtocolUrl}`;
-
-              baseStyle.sources[sourceName] = {
-                type: "raster",
-                tiles: [tileUrl],
-                tileSize: 512,
-                minzoom: 5,
-                maxzoom: 16,
-              };
+        if (
+          isSlopeOverlay(this.currentSlopeOverlay) &&
+          this.slopeRenderer?.checkSupport()
+        ) {
+          this.slopeRenderer.registerSlopeProtocol();
+          // Add slope terrain source with style parameter
+          const sourceName = `slope-terrain-${this.currentSlopeOverlay}`;
+          if (!baseStyle.sources[sourceName]) {
+            // Include date in URL for SunExposure style to enable proper caching
+            let tileUrl = `slope-terrain://${this.currentSlopeOverlay}`;
+            if (
+              this.currentSlopeOverlay === MapStyleOverlay.SunExposure &&
+              this.slopeRenderer.sunExposureDate
+            ) {
+              const date = this.slopeRenderer.sunExposureDate;
+              const dayOfYear =
+                Math.floor(
+                  (date.getTime() -
+                    new Date(date.getFullYear(), 0, 1).getTime()) /
+                    (1000 * 60 * 60 * 24),
+                ) + 1;
+              tileUrl += `/${dayOfYear}`;
             }
+            tileUrl += `/${this.demSource.sharedDemProtocolUrl}`;
 
-            // Add slope terrain layer after the park layer
-            const baseIndex = baseStyle.layers.findIndex(
-              (layer) => layer.id === "park" || layer.id === "satellite",
-            );
-            const insertIndex =
-              baseIndex >= 0 ? baseIndex + 1 : baseStyle.layers.length;
-            baseStyle.layers.splice(insertIndex, 0, {
-              id: "slope-terrain-overlay",
+            baseStyle.sources[sourceName] = {
               type: "raster",
-              source: sourceName,
-              paint: {
-                "raster-opacity": 0.3,
-              },
-            });
+              tiles: [tileUrl],
+              tileSize: 512,
+              minzoom: 5,
+              maxzoom: 16,
+            };
           }
+
+          // Add slope terrain layer after the park layer
+          const baseIndex = baseStyle.layers.findIndex(
+            (layer) => layer.id === "park" || layer.id === "satellite",
+          );
+          const insertIndex =
+            baseIndex >= 0 ? baseIndex + 1 : baseStyle.layers.length;
+          baseStyle.layers.splice(insertIndex, 0, {
+            id: "slope-terrain-overlay",
+            type: "raster",
+            source: sourceName,
+            paint: {
+              "raster-opacity": 0.3,
+            },
+          });
         }
 
         // Add track layers
@@ -846,8 +846,8 @@ export class Map {
               console.error("Slope terrain rendering requires WebGL 2 support");
               return;
             }
-            renderer.registerSlopeProtocol();
 
+            renderer.registerSlopeProtocol();
             this.currentSlopeOverlay = overlay;
 
             // Refresh the style to add the slope terrain layer
