@@ -1,17 +1,18 @@
 import { Button, Typography } from "@mui/material";
 import turfDistance from "@turf/distance";
-import turfLineSliceAlong from "@turf/line-slice-along";
 import turfNearestPointOnLine from "@turf/nearest-point-on-line";
 import {
   CategoryScale,
   Chart,
   ChartData,
   ChartEvent,
+  ChartOptions,
   Filler,
   LinearScale,
   LineElement,
   Plugin,
   PointElement,
+  ScriptableContext,
 } from "chart.js";
 import * as maplibregl from "maplibre-gl";
 import memoize from "memoize-one";
@@ -28,6 +29,15 @@ import {
 import * as React from "react";
 import { Line } from "react-chartjs-2";
 import { formattedSlope } from "./utils/formattedSlope";
+import {
+  computePaddedBoundingBox,
+  findSegmentIndex,
+  getInterpolatedElevation,
+  getInterpolatedSlope,
+  interpolateLngLatAtDistance,
+  isPointInBoundingBox,
+  resampleElevationPoints,
+} from "./utils/heightProfileMath";
 import * as UnitHelpers from "./utils/UnitHelpers";
 
 Chart.register(LinearScale);
@@ -53,8 +63,8 @@ interface OverlayData {
 }
 
 interface HeightProfileState {
-  chartHighlightPosition: maplibregl.LngLat | null;
   overlayData: OverlayData | null;
+  mapHoverOverlay: OverlayData | null;
   selection: [] | [number] | [number, number];
 }
 
@@ -69,21 +79,97 @@ export class HeightProfile extends React.Component<
   HeightProfileState
 > {
   private marker: maplibregl.Marker | null = null;
+  private chartRef = React.createRef<
+    Chart<"line", { x: number; y: number }[]> | undefined
+  >();
   private chartWidth = 0;
   private highlightPixelCoords: { x: number; y: number } | null = null;
   private chartHoverPixelCoords: { x: number; y: number } | null = null;
+  private mapHighlightDistance: number | null = null;
+  private mapHighlightElevation: number | null = null;
+  private pendingMapMouseMoveLngLat: maplibregl.LngLat | null = null;
+  private mapMouseMoveRafId: number | null = null;
+  private gradientCache: {
+    left: number;
+    right: number;
+    feature: RunFeature;
+    smoothedDifficulties: ElevationDifficultyAndDistance[];
+    gradient: CanvasGradient;
+  } | null = null;
 
-  convertedChartHighlightPosition = memoize(
-    (
-      chartHighlightPosition: maplibregl.LngLat | null,
-      elevationProfileGeometry: GeoJSON.LineString,
-    ) => {
-      return this.convertChartHighlightPosition(
-        chartHighlightPosition,
-        elevationProfileGeometry,
-      );
+  private readonly plugins: Plugin<"line">[] = [
+    {
+      id: "runSection",
+      afterDatasetsDraw: ({ ctx, chartArea, scales }) => {
+        const selected = this.state.selection;
+        if (!selected.length) return;
+        const points = this.geometryPoints(
+          this.props.elevationData.profileGeometry,
+        );
+        const pixels = selected.map((index) =>
+          scales.x.getPixelForValue(points[index].x),
+        );
+        const { top, height } = chartArea;
+        ctx.save();
+        if (pixels.length === 2) {
+          ctx.fillStyle = "rgba(25, 118, 210, 0.15)";
+          ctx.fillRect(pixels[0], top, pixels[1] - pixels[0], height);
+        }
+        ctx.fillStyle = "#1565c0";
+        for (const x of pixels) ctx.fillRect(x - 1, top, 2, height);
+        ctx.restore();
+      },
     },
-  );
+    {
+      id: "customPointStyle",
+      afterDraw: (chart) => {
+        this.chartWidth = chart.width;
+        const ctx = chart.ctx;
+        const POINT_RADIUS = 8;
+
+        // Helper function to draw a point marker
+        const drawPointMarker = (x: number, y: number) => {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(x, y, POINT_RADIUS, 0, Math.PI * 2);
+          ctx.strokeStyle = "#000";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.restore();
+        };
+
+        // Draw hovered point on the chart (continuously positioned)
+        if (this.chartHoverPixelCoords) {
+          drawPointMarker(
+            this.chartHoverPixelCoords.x,
+            this.chartHoverPixelCoords.y,
+          );
+        }
+
+        // Draw highlight from map hovering using instance pixel coordinates
+        if (
+          this.mapHighlightDistance !== null &&
+          this.mapHighlightElevation !== null &&
+          chart.scales?.x &&
+          chart.scales?.y
+        ) {
+          const x = chart.scales.x.getPixelForValue(this.mapHighlightDistance);
+          const y = chart.scales.y.getPixelForValue(this.mapHighlightElevation);
+          this.highlightPixelCoords = { x, y };
+          drawPointMarker(x, y);
+        } else if (this.highlightPixelCoords) {
+          drawPointMarker(
+            this.highlightPixelCoords.x,
+            this.highlightPixelCoords.y,
+          );
+        }
+      },
+    },
+  ];
+
+  paddedBoundingBox = memoize((profileGeometry: GeoJSON.LineString) => {
+    return computePaddedBoundingBox(profileGeometry, 250);
+  });
 
   // Keep the original samples so section statistics match the full run.
   geometryPoints = memoize((profileGeometry: GeoJSON.LineString) => {
@@ -110,22 +196,7 @@ export class HeightProfile extends React.Component<
   calculateRawElevationsAndDistance = memoize(
     (profileGeometry: GeoJSON.LineString, resolution: number) => {
       const geometryPoints = this.geometryPoints(profileGeometry);
-      if (geometryPoints.length === 0) return [];
-
-      // Resample at the resolution interval
-      const totalDistance = geometryPoints[geometryPoints.length - 1].x;
-      const numPoints = Math.round(totalDistance / resolution);
-      if (numPoints <= 1) return geometryPoints;
-
-      const resampled: { x: number; y: number }[] = [];
-      for (let i = 0; i <= numPoints; i++) {
-        const distance = (i / numPoints) * totalDistance;
-        resampled.push({
-          x: distance,
-          y: getInterpolatedElevation(geometryPoints, distance),
-        });
-      }
-      return resampled;
+      return resampleElevationPoints(geometryPoints, resolution);
     },
   );
 
@@ -163,13 +234,135 @@ export class HeightProfile extends React.Component<
     },
   );
 
+  getSmoothedDifficulties = memoize(
+    (rawDifficulties: ElevationDifficultyAndDistance[]) => {
+      return smoothDifficulties(rawDifficulties);
+    },
+  );
+
+  getChartData = memoize(
+    (
+      rawElevationsAndDistance: { x: number; y: number }[],
+      feature: RunFeature,
+      smoothedDifficulties: ElevationDifficultyAndDistance[],
+    ): ChartData<"line", { x: number; y: number }[]> => {
+      return {
+        datasets: [
+          {
+            fill: true,
+            backgroundColor: (context: ScriptableContext<"line">) =>
+              this.getBackgroundGradient(
+                context.chart,
+                feature,
+                smoothedDifficulties,
+              ),
+            borderWidth: 2,
+            borderColor: "rgba(0, 0, 0, 0.15)",
+            tension: 0.3, // Add bezier curve tension for smoothing
+            // Don't show points on the line, we add our own through a plugin
+            pointRadius: 0,
+            pointHitRadius: 5,
+            pointHoverRadius: 0,
+            // Set z-index (higher number = lower in stack)
+            order: 10,
+            data: rawElevationsAndDistance,
+          },
+        ],
+      };
+    },
+  );
+
+  getChartOptions = memoize(
+    (
+      distance: number,
+      verticalInMeters: number,
+      minElevationInMeters: number,
+      unitSystem: UnitHelpers.UnitSystem,
+      rawElevationsAndDistance: { x: number; y: number }[],
+    ): ChartOptions<"line"> => {
+      return {
+        animation: {
+          duration: 0, // general animation time
+        },
+        responsive: true,
+        maintainAspectRatio: true,
+        elements: {
+          line: {
+            tension: 0.3, // Bezier curve tension factor (0=straight lines, 1=maximum curves)
+          },
+          point: {
+            radius: 0, // Don't show points by default
+          },
+        },
+        plugins: {
+          legend: {
+            display: false,
+          },
+          tooltip: {
+            enabled: false,
+          },
+        },
+        hover: {
+          mode: "index",
+          intersect: false,
+          includeInvisible: true,
+        },
+        scales: {
+          x: {
+            type: "linear",
+            min: 0,
+            max: distance,
+            grid: {
+              display: true,
+              color: "rgba(0,0,0,0.05)",
+            },
+            ticks: {
+              maxRotation: 0, // Keep labels horizontal
+              autoSkipPadding: 20, // Ensure labels don't overlap
+              callback: (value: string | number) => {
+                return UnitHelpers.distanceText({
+                  distanceInMeters: Number(value),
+                  unitSystem,
+                  forceLongestUnit: true,
+                  withSpace: true,
+                });
+              },
+            },
+          },
+          y: {
+            type: "linear",
+            suggestedMax:
+              Math.max(verticalInMeters, 100) + minElevationInMeters,
+            grid: {
+              display: true,
+              color: "rgba(0,0,0,0.05)",
+            },
+            ticks: {
+              callback: (elevation: string | number) => {
+                return UnitHelpers.heightText(Number(elevation), unitSystem);
+              },
+            },
+          },
+        },
+        onClick: (event, _, chart) => {
+          if (event.x === null || distance <= 0) return;
+          const position = chart.scales.x.getValueForPixel(event.x);
+          if (position !== undefined) this.selectPoint(position);
+        },
+        onHover: (event, _, chart) => {
+          this.onHover(event, chart, distance, rawElevationsAndDistance);
+        },
+      };
+    },
+  );
+
   constructor(props: HeightProfileProps) {
     super(props);
 
     this.state = {
-      chartHighlightPosition: null,
       selection: [],
       overlayData: null,
+      mapHoverOverlay: null,
     };
   }
 
@@ -181,9 +374,14 @@ export class HeightProfile extends React.Component<
     }
   }
 
-  componentDidUpdate(prevProps: HeightProfileProps) {
+  componentDidUpdate(
+    prevProps: HeightProfileProps,
+    prevState: HeightProfileState,
+  ) {
     // Handle map reference changes
     if (prevProps.map !== this.props.map) {
+      this.cancelPendingMapMouseMove();
+
       if (prevProps.map) {
         prevProps.map.off("mousemove", this._onMapMouseMove);
         prevProps.map.off("mouseout", this._onMapMouseOut);
@@ -193,30 +391,196 @@ export class HeightProfile extends React.Component<
         this.props.map.on("mousemove", this._onMapMouseMove);
         this.props.map.on("mouseout", this._onMapMouseOut);
       }
+
+      this.clearMapHighlight();
+    }
+
+    if (
+      prevProps.elevationData.profileGeometry !==
+      this.props.elevationData.profileGeometry
+    ) {
+      this.cancelPendingMapMouseMove();
+      this.clearMapHighlight();
+      this.clearMarker();
+    }
+
+    if (prevState.selection !== this.state.selection) {
+      this.chartRef.current?.draw();
     }
   }
 
   componentWillUnmount() {
+    this.cancelPendingMapMouseMove();
+
     if (this.props.map) {
       this.props.map.off("mousemove", this._onMapMouseMove);
       this.props.map.off("mouseout", this._onMapMouseOut);
     }
 
-    // Clean up marker
-    this.clearMarker();
+    // Clean up marker without triggering setState or chart redraws
+    this.removeMapMarker();
   }
+
+  private getBackgroundGradient(
+    chart: Chart,
+    feature: RunFeature,
+    smoothedDifficulties: ElevationDifficultyAndDistance[],
+  ): CanvasGradient | string {
+    const xScale = chart.scales.x;
+    if (!xScale) {
+      return "transparent";
+    }
+
+    const left = xScale.getPixelForValue(xScale.min);
+    const right = xScale.getPixelForValue(xScale.max);
+
+    if (Number.isNaN(left) || Number.isNaN(right) || left === right) {
+      return "transparent";
+    }
+
+    const cached = this.gradientCache;
+    if (
+      cached &&
+      cached.left === left &&
+      cached.right === right &&
+      cached.feature === feature &&
+      cached.smoothedDifficulties === smoothedDifficulties
+    ) {
+      return cached.gradient;
+    }
+
+    const gradientFill = chart.ctx.createLinearGradient(left, 0, right, 0);
+    const gradient = configureChartGradient(
+      feature,
+      smoothedDifficulties,
+      gradientFill,
+    );
+
+    this.gradientCache = {
+      left,
+      right,
+      feature,
+      smoothedDifficulties,
+      gradient,
+    };
+
+    return gradient;
+  }
+
+  private cancelPendingMapMouseMove = () => {
+    if (this.mapMouseMoveRafId !== null) {
+      cancelAnimationFrame(this.mapMouseMoveRafId);
+      this.mapMouseMoveRafId = null;
+    }
+    this.pendingMapMouseMoveLngLat = null;
+  };
 
   // Map event handlers
   _onMapMouseMove = (e: maplibregl.MapMouseEvent) => {
-    this.setChartHighlightPosition(e.lngLat);
+    this.pendingMapMouseMoveLngLat = e.lngLat;
+    if (this.mapMouseMoveRafId === null) {
+      this.mapMouseMoveRafId = requestAnimationFrame(this._flushMapMouseMove);
+    }
+  };
+
+  _flushMapMouseMove = () => {
+    this.mapMouseMoveRafId = null;
+    const lngLat = this.pendingMapMouseMoveLngLat;
+    this.pendingMapMouseMoveLngLat = null;
+    this.updateMapHighlight(lngLat);
   };
 
   _onMapMouseOut = () => {
-    this.setChartHighlightPosition(null);
+    this.cancelPendingMapMouseMove();
+    this.clearMapHighlight();
   };
 
-  setChartHighlightPosition = (position: maplibregl.LngLat | null) => {
-    this.setState({ chartHighlightPosition: position });
+  private clearMapHighlight = () => {
+    const hadHighlight =
+      this.mapHighlightDistance !== null ||
+      this.highlightPixelCoords !== null ||
+      this.state.mapHoverOverlay !== null;
+
+    if (!hadHighlight) {
+      return;
+    }
+
+    this.mapHighlightDistance = null;
+    this.mapHighlightElevation = null;
+    this.highlightPixelCoords = null;
+    if (this.chartHoverPixelCoords === null) {
+      this.removeMapMarker();
+    }
+    this.chartRef.current?.draw();
+    if (this.state.mapHoverOverlay !== null) {
+      this.setState({ mapHoverOverlay: null });
+    }
+  };
+
+  private updateMapHighlight = (lngLat: maplibregl.LngLat | null) => {
+    const elevationData = this.props.elevationData;
+    if (!elevationData || lngLat === null) {
+      this.clearMapHighlight();
+      return;
+    }
+
+    const resolved = this.convertChartHighlightPosition(
+      lngLat,
+      elevationData.profileGeometry,
+    );
+
+    if (resolved === null) {
+      this.clearMapHighlight();
+      return;
+    }
+
+    this.markPositionOnMap(
+      new maplibregl.LngLat(resolved.coords[0], resolved.coords[1]),
+    );
+
+    const distance = resolved.distance;
+    if (
+      distance === this.mapHighlightDistance &&
+      this.highlightPixelCoords !== null
+    ) {
+      return;
+    }
+
+    const rawElevationsAndDistance = this.calculateRawElevationsAndDistance(
+      elevationData.profileGeometry,
+      this.props.feature.properties.elevationProfile!.resolution,
+    );
+    const elevation = getInterpolatedElevation(
+      rawElevationsAndDistance,
+      distance,
+    );
+    const slope = getInterpolatedSlope(rawElevationsAndDistance, distance);
+
+    this.mapHighlightDistance = distance;
+    this.mapHighlightElevation = elevation;
+
+    const chart = this.chartRef.current;
+    if (!chart || !chart.scales?.x || !chart.scales?.y) {
+      return;
+    }
+
+    const pixelX = chart.scales.x.getPixelForValue(distance);
+    const pixelY = chart.scales.y.getPixelForValue(elevation);
+    this.highlightPixelCoords = { x: pixelX, y: pixelY };
+    chart.draw();
+
+    const mapHoverOverlay: OverlayData = {
+      distance,
+      elevation,
+      slopeDegrees: slope.degrees,
+      slopePercent: slope.percent,
+      pixelX,
+      pixelY,
+    };
+
+    if (!isSameOverlayData(this.state.mapHoverOverlay, mapHoverOverlay)) {
+      this.setState({ mapHoverOverlay });
+    }
   };
 
   onHover(
@@ -224,19 +588,19 @@ export class HeightProfile extends React.Component<
     chart: Chart,
     distance: number,
     rawElevationsAndDistance: { x: number; y: number }[],
-  ): any {
-    let area = chart.chartArea;
-    let x = event.x;
-    let y = event.y;
+  ): void {
+    const area = chart.chartArea;
+    const x = event.x;
+    const y = event.y;
 
     if (x === null || y === null) {
       this.clearMarker();
       return;
     }
 
-    let left = area.left;
-    let right = area.right;
-    if (x < left || x > right) {
+    const left = area.left;
+    const right = area.right;
+    if (x < left || x > right || right === left) {
       this.clearMarker();
       return;
     }
@@ -246,25 +610,22 @@ export class HeightProfile extends React.Component<
       return;
     }
 
-    let position = ((x - left) / (right - left)) * distance;
-    // A zero-length slice at the start or an exact vertex is not a valid line.
-    // Use the first point of a short slice starting at the hovered distance.
-    let line = turfLineSliceAlong(
-      this.props.elevationData.profileGeometry,
+    const position = ((x - left) / (right - left)) * distance;
+    const profileGeometry = this.props.elevationData.profileGeometry;
+    const geometryPoints = this.geometryPoints(profileGeometry);
+    const hoveredCoord = interpolateLngLatAtDistance(
+      profileGeometry.coordinates,
+      geometryPoints,
       position,
-      Math.min(position + 1, distance),
-      {
-        units: "meters",
-      },
     );
-    let geometry = line.geometry;
-    if (geometry === null) {
+    if (hoveredCoord === null) {
       this.clearMarker();
       return;
     }
 
-    const firstPoint = geometry.coordinates[0];
-    this.markPositionOnMap(new maplibregl.LngLat(firstPoint[0], firstPoint[1]));
+    this.markPositionOnMap(
+      new maplibregl.LngLat(hoveredCoord[0], hoveredCoord[1]),
+    );
 
     const elevation = getInterpolatedElevation(
       rawElevationsAndDistance,
@@ -275,20 +636,18 @@ export class HeightProfile extends React.Component<
     // Compute the pixel Y from the interpolated elevation using the chart's Y scale
     const pixelY = chart.scales.y.getPixelForValue(elevation);
 
-    this.chartHoverPixelCoords = { x: x!, y: pixelY };
-
     const overlayData: OverlayData = {
       distance: position,
       elevation,
       slopeDegrees: slope.degrees,
       slopePercent: slope.percent,
-      pixelX: x!,
+      pixelX: x,
       pixelY,
     };
 
-    // Chart.js replays the last mouse event on every chart update, and every
-    // render updates the chart. Skip unchanged data to avoid an endless loop.
     if (!isSameOverlayData(this.state.overlayData, overlayData)) {
+      this.chartHoverPixelCoords = { x, y: pixelY };
+      chart.draw();
       this.setState({ overlayData });
     }
   }
@@ -310,13 +669,18 @@ export class HeightProfile extends React.Component<
     const points = this.geometryPoints(
       this.props.elevationData.profileGeometry,
     );
-    const index = points.reduce(
-      (best, point, i) =>
-        Math.abs(point.x - position) < Math.abs(points[best].x - position)
-          ? i
-          : best,
-      0,
-    );
+    if (points.length === 0) return;
+
+    const beforeIndex = findSegmentIndex(points, position);
+    let index = beforeIndex;
+    if (
+      beforeIndex + 1 < points.length &&
+      Math.abs(points[beforeIndex + 1].x - position) <
+        Math.abs(points[beforeIndex].x - position)
+    ) {
+      index = beforeIndex + 1;
+    }
+
     const { selection } = this.state;
     if (selection.length !== 1) {
       this.setState({ selection: [index] });
@@ -330,13 +694,20 @@ export class HeightProfile extends React.Component<
     }
   }
 
-  // Marker management
-  clearMarker = () => {
+  private removeMapMarker = () => {
     if (this.marker !== null) {
       this.marker.remove();
       this.marker = null;
     }
-    this.chartHoverPixelCoords = null;
+  };
+
+  // Marker management
+  clearMarker = () => {
+    this.removeMapMarker();
+    if (this.chartHoverPixelCoords !== null) {
+      this.chartHoverPixelCoords = null;
+      this.chartRef.current?.draw();
+    }
     if (this.state.overlayData !== null) {
       this.setState({ overlayData: null });
     }
@@ -389,7 +760,7 @@ export class HeightProfile extends React.Component<
       rawElevationsAndDistance,
       feature as RunFeature,
     );
-    const smoothedDifficulties = smoothDifficulties(rawDifficulties);
+    const smoothedDifficulties = this.getSmoothedDifficulties(rawDifficulties);
 
     // Get the total distance for chart configuration
     const totalRawDistance =
@@ -400,272 +771,34 @@ export class HeightProfile extends React.Component<
     // Note that this is the un-inclined distance used for the x-axis, unlike what we show in the stats section.
     const distance = totalRawDistance;
 
-    // Convert the highlight position to a distance along the line
-    const highlightPositionX = this.convertedChartHighlightPosition(
-      this.state.chartHighlightPosition,
-      elevationData.profileGeometry,
+    const data = this.getChartData(
+      rawElevationsAndDistance,
+      feature as RunFeature,
+      smoothedDifficulties,
     );
-
-    const data: ChartData<"line", { x: number; y: number }[]> = {
-      datasets: [
-        {
-          fill: true,
-          borderWidth: 2,
-          borderColor: "rgba(0, 0, 0, 0.15)",
-          tension: 0.3, // Add bezier curve tension for smoothing
-          // Don't show points on the line, we add our own through a plugin
-          pointRadius: 0,
-          pointHitRadius: 5,
-          pointHoverRadius: 0,
-          // Set z-index (higher number = lower in stack)
-          order: 10,
-          data: rawElevationsAndDistance,
-        },
-        // Add a second dataset for the highlight point if we have a position
-        ...(highlightPositionX !== null
-          ? [
-              {
-                fill: false,
-                borderWidth: 0,
-                borderColor: "rgba(0, 0, 0, 0)",
-                pointRadius: 0,
-                pointHitRadius: 16,
-                // Set a lower order value to ensure it appears on top (Chart.js renders lower values on top)
-                order: 1,
-                data: [
-                  {
-                    x: highlightPositionX,
-                    y: getInterpolatedElevation(
-                      rawElevationsAndDistance,
-                      highlightPositionX,
-                    ),
-                  },
-                ],
-              },
-            ]
-          : []),
-      ],
-    };
+    const options = this.getChartOptions(
+      distance,
+      elevationData.verticalInMeters,
+      elevationData.minElevationInMeters,
+      unitSystem,
+      rawElevationsAndDistance,
+    );
 
     const { selection } = this.state;
     const section = this.sectionData(elevationData.profileGeometry, selection);
-    const plugins: Plugin[] = [
-      {
-        id: "runSection",
-        afterDatasetsDraw({ ctx, chartArea, scales }) {
-          const selected = that.state.selection;
-          if (!selected.length) return;
-          const points = that.geometryPoints(
-            that.props.elevationData.profileGeometry,
-          );
-          const pixels = selected.map((index) =>
-            scales.x.getPixelForValue(points[index].x),
-          );
-          const { top, height } = chartArea;
-          ctx.save();
-          if (pixels.length === 2) {
-            ctx.fillStyle = "rgba(25, 118, 210, 0.15)";
-            ctx.fillRect(pixels[0], top, pixels[1] - pixels[0], height);
-          }
-          ctx.fillStyle = "#1565c0";
-          for (const x of pixels) ctx.fillRect(x - 1, top, 2, height);
-          ctx.restore();
-        },
-      },
-      {
-        id: "customPointStyle",
-        afterDraw: function (chart) {
-          that.chartWidth = chart.width;
-          const datasets = chart.data.datasets;
-          if (!datasets) return;
-
-          const ctx = chart.ctx;
-          const POINT_RADIUS = 8;
-
-          // Helper function to draw a point marker
-          const drawPointMarker = (x: number, y: number) => {
-            ctx.save();
-            ctx.beginPath();
-            ctx.arc(x, y, POINT_RADIUS, 0, Math.PI * 2);
-            ctx.strokeStyle = "#000";
-            ctx.lineWidth = 2;
-            ctx.stroke();
-            ctx.restore();
-          };
-
-          // Draw hovered point on the chart (continuously positioned)
-          if (that.chartHoverPixelCoords) {
-            drawPointMarker(
-              that.chartHoverPixelCoords.x,
-              that.chartHoverPixelCoords.y,
-            );
-          }
-
-          // Draw highlight from map hovering (second dataset)
-          if (datasets.length > 1) {
-            const meta = chart.getDatasetMeta(1);
-            if (meta.data && meta.data.length > 0) {
-              const point = meta.data[0];
-              drawPointMarker(point.x, point.y);
-
-              // Store pixel coords for overlay positioning
-              that.highlightPixelCoords = { x: point.x, y: point.y };
-
-              // Hide the original point
-              point.options.radius = 0;
-            }
-          } else {
-            that.highlightPixelCoords = null;
-          }
-        },
-      },
-      {
-        id: "gradient",
-        beforeRender: function (chart) {
-          // Based on https://github.com/chartjs/Chart.js/issues/3071
-          const context = chart.ctx;
-          const xScale = chart.scales.x;
-
-          if (!xScale || !chart.data.datasets) {
-            return;
-          }
-
-          const dataset = chart.data.datasets[0];
-
-          // Avoid duplicate work
-          if (dataset.backgroundColor instanceof CanvasGradient) {
-            return;
-          }
-
-          const left = xScale.getPixelForValue(xScale.min);
-          const right = xScale.getPixelForValue(xScale.max);
-
-          if (Number.isNaN(left) || Number.isNaN(right)) {
-            return;
-          }
-
-          const gradientFill = context.createLinearGradient(left, 0, right, 0);
-
-          dataset.backgroundColor = configureChartGradient(
-            feature,
-            smoothedDifficulties,
-            gradientFill,
-          );
-
-          chart.update();
-        },
-      },
-    ];
-
-    // Compute overlay data for map-hover highlights
-    let mapHoverOverlay: OverlayData | null = null;
-    if (highlightPositionX !== null && this.highlightPixelCoords !== null) {
-      const elevation = getInterpolatedElevation(
-        rawElevationsAndDistance,
-        highlightPositionX,
-      );
-      const slope = getInterpolatedSlope(
-        rawElevationsAndDistance,
-        highlightPositionX,
-      );
-      mapHoverOverlay = {
-        distance: highlightPositionX,
-        elevation,
-        slopeDegrees: slope.degrees,
-        slopePercent: slope.percent,
-        pixelX: this.highlightPixelCoords.x,
-        pixelY: this.highlightPixelCoords.y,
-      };
-    }
 
     // Use chart-hover overlay if available, otherwise map-hover overlay
-    const overlayData = this.state.overlayData ?? mapHoverOverlay;
+    const overlayData = this.state.overlayData ?? this.state.mapHoverOverlay;
     const showOnLeft =
       overlayData !== null && overlayData.pixelX > this.chartWidth / 2;
 
-    let that = this;
     return (
       <div className="height-profile" onMouseLeave={this.clearMarker}>
         <Line
+          ref={this.chartRef}
           data={data}
-          plugins={plugins}
-          options={{
-            animation: {
-              duration: 0, // general animation time
-            },
-            responsive: true,
-            maintainAspectRatio: true,
-            elements: {
-              line: {
-                tension: 0.3, // Bezier curve tension factor (0=straight lines, 1=maximum curves)
-              },
-              point: {
-                radius: 0, // Don't show points by default
-              },
-            },
-            plugins: {
-              legend: {
-                display: false,
-              },
-              tooltip: {
-                enabled: false,
-              },
-            },
-            hover: {
-              mode: "index",
-              intersect: false,
-              includeInvisible: true,
-            },
-            scales: {
-              x: {
-                type: "linear",
-                min: 0,
-                max: distance,
-                grid: {
-                  display: true,
-                  color: "rgba(0,0,0,0.05)",
-                },
-                ticks: {
-                  maxRotation: 0, // Keep labels horizontal
-                  autoSkipPadding: 20, // Ensure labels don't overlap
-                  callback: (value: any) => {
-                    return UnitHelpers.distanceText({
-                      distanceInMeters: value,
-                      unitSystem,
-                      forceLongestUnit: true,
-                      withSpace: true,
-                    });
-                  },
-                },
-              },
-              y: {
-                type: "linear",
-                suggestedMax:
-                  Math.max(elevationData.verticalInMeters, 100) +
-                  elevationData.minElevationInMeters,
-                grid: {
-                  display: true,
-                  color: "rgba(0,0,0,0.05)",
-                },
-                ticks: {
-                  callback: (elevation: any) => {
-                    return UnitHelpers.heightText(
-                      elevation,
-                      this.props.unitSystem,
-                    );
-                  },
-                },
-              },
-            },
-            onClick: (event, _, chart) => {
-              if (event.x === null || distance <= 0) return;
-              const position = chart.scales.x.getValueForPixel(event.x);
-              if (position !== undefined) this.selectPoint(position);
-            },
-            onHover: function (event, _, chart): any {
-              that.onHover(event, chart, distance, rawElevationsAndDistance);
-            },
-          }}
+          plugins={this.plugins}
+          options={options}
         />
         {overlayData && (
           <div
@@ -761,8 +894,20 @@ export class HeightProfile extends React.Component<
   convertChartHighlightPosition = (
     chartHighlightPosition: maplibregl.LngLat | null,
     elevationProfileGeometry: GeoJSON.LineString,
-  ) => {
+  ): { distance: number; coords: GeoJSON.Position } | null => {
     if (chartHighlightPosition === null) {
+      return null;
+    }
+
+    const bbox = this.paddedBoundingBox(elevationProfileGeometry);
+    if (
+      bbox === null ||
+      !isPointInBoundingBox(
+        chartHighlightPosition.lng,
+        chartHighlightPosition.lat,
+        bbox,
+      )
+    ) {
       return null;
     }
 
@@ -777,16 +922,13 @@ export class HeightProfile extends React.Component<
     // Only show the highlight if the cursor is within 200 meters of the run
     const distanceToLine = point.properties.dist;
     if (distanceToLine > 200) {
-      this.clearMarker();
       return null;
     }
 
-    // Show the point on the map as well
-    const coords = point.geometry.coordinates;
-    this.markPositionOnMap(new maplibregl.LngLat(coords[0], coords[1]));
-
-    // Return the distance along the line in meters
-    return point.properties.location;
+    return {
+      distance: point.properties.location,
+      coords: point.geometry.coordinates,
+    };
   };
 }
 
@@ -945,73 +1087,4 @@ function hsla(hsl: string, amount: number) {
   }
 
   return `hsl(${result[1]}, ${result[2]}%, ${result[3]}%, ${amount})`;
-}
-
-// Get the interpolated slope at a given distance along the line
-function getInterpolatedSlope(
-  elevationsAndDistance: { x: number; y: number }[],
-  distance: number,
-): { degrees: number; percent: number } {
-  if (elevationsAndDistance.length < 2) {
-    return { degrees: 0, percent: 0 };
-  }
-
-  // Find the segment containing this distance
-  let beforeIndex = 0;
-  for (let i = 0; i < elevationsAndDistance.length; i++) {
-    if (elevationsAndDistance[i].x > distance) {
-      break;
-    }
-    beforeIndex = i;
-  }
-
-  // Clamp to valid segment
-  if (beforeIndex >= elevationsAndDistance.length - 1) {
-    beforeIndex = elevationsAndDistance.length - 2;
-  }
-
-  const before = elevationsAndDistance[beforeIndex];
-  const after = elevationsAndDistance[beforeIndex + 1];
-  const horizontalDistance = after.x - before.x;
-
-  if (horizontalDistance === 0) {
-    return { degrees: 0, percent: 0 };
-  }
-
-  // Positive steepness = downhill
-  const steepness = (before.y - after.y) / horizontalDistance;
-  const degrees = Math.atan(Math.abs(steepness)) * (180 / Math.PI);
-  const percent = Math.abs(steepness) * 100;
-
-  return { degrees, percent };
-}
-
-// Get the interpolated elevation value for a given distance along the line
-function getInterpolatedElevation(
-  elevationsAndDistance: { x: number; y: number }[],
-  distance: number,
-): number {
-  // Find the points before and after the target distance
-  let beforeIndex = 0;
-  for (let i = 0; i < elevationsAndDistance.length; i++) {
-    if (elevationsAndDistance[i].x > distance) {
-      break;
-    }
-    beforeIndex = i;
-  }
-
-  // If the distance is at or past the end of the line, return the last elevation
-  if (beforeIndex === elevationsAndDistance.length - 1) {
-    return elevationsAndDistance[beforeIndex].y;
-  }
-
-  // Get the points before and after the target distance
-  const before = elevationsAndDistance[beforeIndex];
-  const after = elevationsAndDistance[beforeIndex + 1];
-
-  // Calculate how far between the two points we are (0-1)
-  const ratio = (distance - before.x) / (after.x - before.x);
-
-  // Interpolate the elevation
-  return before.y + ratio * (after.y - before.y);
 }
