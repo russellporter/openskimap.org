@@ -6,17 +6,38 @@ import { regionAt } from "../weather/data";
 import type EventBus from "./EventBus";
 import type { MapFeature } from "./SelectedObject";
 
+function parseAllowedWebsiteUrl(website: string): string | null {
+  const trimmed = website.trim();
+  if (!/^https?:\/\//i.test(trimmed)) {
+    return null;
+  }
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+      return null;
+    }
+    return trimmed;
+  } catch {
+    return null;
+  }
+}
+
 export function getWebsiteActions(websites: string[]): React.JSX.Element[] {
-  if (websites.length === 0) {
+  const validWebsites = websites
+    .map(parseAllowedWebsiteUrl)
+    .filter((website): website is string => website !== null);
+
+  if (validWebsites.length === 0) {
     return [];
   }
 
-  return websites.slice(0, 2).map((website, index) => (
+  return validWebsites.slice(0, 2).map((website, index) => (
     <Button
       key={`website-${index}`}
       size="small"
       color="primary"
       target="_blank"
+      rel="noopener noreferrer"
       href={website}
     >
       Website {index > 0 ? "(alternate)" : ""}
