@@ -277,16 +277,20 @@ export class HeightProfile extends React.Component<
 
     this.chartHoverPixelCoords = { x: x!, y: pixelY };
 
-    this.setState({
-      overlayData: {
-        distance: position,
-        elevation,
-        slopeDegrees: slope.degrees,
-        slopePercent: slope.percent,
-        pixelX: x!,
-        pixelY,
-      },
-    });
+    const overlayData: OverlayData = {
+      distance: position,
+      elevation,
+      slopeDegrees: slope.degrees,
+      slopePercent: slope.percent,
+      pixelX: x!,
+      pixelY,
+    };
+
+    // Chart.js replays the last mouse event on every chart update, and every
+    // render updates the chart. Skip unchanged data to avoid an endless loop.
+    if (!isSameOverlayData(this.state.overlayData, overlayData)) {
+      this.setState({ overlayData });
+    }
   }
 
   sectionData = memoize(
@@ -738,7 +742,7 @@ export class HeightProfile extends React.Component<
             ) : selection.length ? (
               "Select the other endpoint."
             ) : (
-              "Select two points on the profile to measure a section."
+              "Click two points to measure a section."
             )}
             {selection.length > 0 && (
               <Button
@@ -784,6 +788,18 @@ export class HeightProfile extends React.Component<
     // Return the distance along the line in meters
     return point.properties.location;
   };
+}
+
+function isSameOverlayData(a: OverlayData | null, b: OverlayData): boolean {
+  return (
+    a !== null &&
+    a.distance === b.distance &&
+    a.elevation === b.elevation &&
+    a.slopeDegrees === b.slopeDegrees &&
+    a.slopePercent === b.slopePercent &&
+    a.pixelX === b.pixelX &&
+    a.pixelY === b.pixelY
+  );
 }
 
 function difficultyRank(difficulty: RunDifficulty | null): number {
