@@ -14,21 +14,21 @@ import {
   CameraPosition,
   CameraPositionManager,
 } from "../utils/CameraPositionManager";
-import { Track } from "../utils/TrackParser";
+import type { Track } from "../utils/TrackParser";
 import { computeCameraPositionFromHint } from "./CameraPosition";
 import { EsriAttribution } from "./EsriAttribution";
 import EventBus from "./EventBus";
-import { InfoControl } from "./InfoControl";
+import type { InfoControl } from "./InfoControl";
 import { LogoControl } from "./LogoControl";
+import { panToZoomLevel } from "./MapConstants";
 import { getFilterRules } from "./MapFilterRules";
 import { MapInteractionManager } from "./MapInteractionManager";
 import { getVisibleSkiAreasCount } from "./MapVisibilityUtils";
 import { registerSatelliteTileProtocol } from "./SatelliteTileProtocol";
 import { SearchBarControl } from "./SearchBarControl";
 import { SelectedObject } from "./SelectedObject";
-import { panToZoomLevel } from "./SkiAreaInfo";
-import { SlopeTerrainRenderer } from "./SlopeTerrainRenderer";
-import { TerrainInspectorControl } from "./TerrainInspectorControl";
+import type { SlopeTerrainRenderer } from "./SlopeTerrainRenderer";
+import type { TerrainInspectorControl } from "./TerrainInspectorControl";
 import { CameraTarget } from "./URLHistory";
 import {
   addUnitSystemChangeListener_NonReactive,
@@ -41,6 +41,7 @@ export class Map {
 
   private eventBus: EventBus;
   private infoControl: InfoControl | null = null;
+  private infoControlRequestId = 0;
   private searchBarControl: SearchBarControl;
   private markers: maplibregl.Marker[];
   private tracks: Track[] = [];
@@ -60,9 +61,13 @@ export class Map {
   private terrainExaggeration = 1;
   private baseHillshadeExaggeration: Record<string, number> = {};
   private terrainInspectorControl: TerrainInspectorControl | null = null;
+  private terrainInspectorRequestId = 0;
   private currentSlopeOverlay: MapStyleOverlay | null = null;
 
   private slopeRenderer: SlopeTerrainRenderer | null = null;
+  private slopeRendererPromise: Promise<SlopeTerrainRenderer> | null = null;
+  private slopeOverlayRequestId = 0;
+  private sunExposureDate: Date = new Date(new Date().getFullYear(), 0, 15);
   private cameraPositionManager: CameraPositionManager;
 
   constructor(
@@ -139,9 +144,6 @@ export class Map {
     });
 
     this.demSource.setupMaplibre(maplibregl);
-    // Initialize slope terrain renderer early
-    this.slopeRenderer = new SlopeTerrainRenderer(this.demSource);
-    this.slopeRenderer?.registerSlopeProtocol();
 
     // Register satellite tile protocol to filter empty tiles
     registerSatelliteTileProtocol();
@@ -262,6 +264,7 @@ export class Map {
   };
 
   setSelectedObject = (selectedObject: SelectedObject | null) => {
+    const requestId = ++this.infoControlRequestId;
     const viewportHint = selectedObject?.feature?.properties.viewportHint;
     if (
       selectedObject?.pan !== undefined &&
@@ -296,8 +299,17 @@ export class Map {
       selectedObject.feature &&
       selectedObject.showInfo
     ) {
-      this.infoControl = new InfoControl(selectedObject, this.eventBus);
-      this.map.addControl(this.infoControl);
+      import("./InfoControl")
+        .then(({ InfoControl }) => {
+          if (requestId !== this.infoControlRequestId) {
+            return;
+          }
+          this.infoControl = new InfoControl(selectedObject, this.eventBus);
+          this.map.addControl(this.infoControl);
+        })
+        .catch((error) => {
+          console.error("Failed to load InfoControl:", error);
+        });
     }
   };
 
@@ -793,21 +805,73 @@ export class Map {
     this.updateVisibleSkiAreasCountUnthrottled,
   );
 
-  setSlopeOverlay = (overlay: MapStyleOverlay | null) => {
-    this.waitForMapLoaded(() => {
-      if (overlay === this.currentSlopeOverlay) {
-        return; // No change needed
-      }
+  private loadSlopeRenderer = (): Promise<SlopeTerrainRenderer> => {
+    if (this.slopeRenderer) {
+      return Promise.resolve(this.slopeRenderer);
+    }
 
-      // Check if WebGL 2 is supported when enabling slope overlay
-      if (isSlopeOverlay(overlay) && !this.slopeRenderer?.checkSupport()) {
-        console.error("Slope terrain rendering requires WebGL 2 support");
-        return;
+    if (!this.slopeRendererPromise) {
+      this.slopeRendererPromise = import("./SlopeTerrainRenderer")
+        .then(({ SlopeTerrainRenderer }) => {
+          const renderer = new SlopeTerrainRenderer(this.demSource);
+          renderer.sunExposureDate = this.sunExposureDate;
+          renderer.registerSlopeProtocol();
+          this.slopeRenderer = renderer;
+          return renderer;
+        })
+        .catch((error) => {
+          this.slopeRendererPromise = null;
+          throw error;
+        });
+    }
+
+    return this.slopeRendererPromise;
+  };
+
+  setSlopeOverlay = (overlay: MapStyleOverlay | null) => {
+    const requestId = ++this.slopeOverlayRequestId;
+
+    if (isSlopeOverlay(overlay)) {
+      this.loadSlopeRenderer()
+        .then((renderer) => {
+          this.waitForMapLoaded(() => {
+            if (
+              requestId !== this.slopeOverlayRequestId ||
+              overlay === this.currentSlopeOverlay
+            ) {
+              return;
+            }
+
+            if (!renderer.checkSupport()) {
+              console.error("Slope terrain rendering requires WebGL 2 support");
+              return;
+            }
+
+            this.currentSlopeOverlay = overlay;
+
+            // Refresh the style to add the slope terrain layer
+            if (this.currentStyle !== null) {
+              this.setStyle(this.currentStyle);
+            }
+          });
+        })
+        .catch((error) => {
+          console.error("Failed to load SlopeTerrainRenderer:", error);
+        });
+      return;
+    }
+
+    this.waitForMapLoaded(() => {
+      if (
+        requestId !== this.slopeOverlayRequestId ||
+        overlay === this.currentSlopeOverlay
+      ) {
+        return; // No change needed
       }
 
       this.currentSlopeOverlay = overlay;
 
-      // Refresh the style to add/remove the slope terrain layer
+      // Refresh the style to remove the slope terrain layer
       if (this.currentStyle !== null) {
         this.setStyle(this.currentStyle);
       }
@@ -823,6 +887,7 @@ export class Map {
   };
 
   setSunExposureDate = (date: Date) => {
+    this.sunExposureDate = date;
     if (this.slopeRenderer) {
       this.slopeRenderer.sunExposureDate = date;
       // If sun exposure overlay is active, refresh the style
@@ -876,7 +941,12 @@ export class Map {
 
   setTerrainInspectorEnabled = (enabled: boolean) => {
     this.terrainInspectorEnabled = enabled;
+    const requestId = ++this.terrainInspectorRequestId;
     this.waitForMapLoaded(() => {
+      if (requestId !== this.terrainInspectorRequestId) {
+        return;
+      }
+
       if (enabled) {
         if (!this.terrainEnabled) {
           const terrainSource = this.map.getSource("terrain");
@@ -888,13 +958,26 @@ export class Map {
           }
         }
         if (!this.terrainInspectorControl) {
-          this.terrainInspectorControl = new TerrainInspectorControl(
-            this.map,
-            this.geolocateControl,
-          );
-          this.terrainInspectorControl.terrainExaggeration =
-            this.terrainExaggeration;
-          this.map.addControl(this.terrainInspectorControl, "bottom-left");
+          import("./TerrainInspectorControl")
+            .then(({ TerrainInspectorControl }) => {
+              if (
+                requestId !== this.terrainInspectorRequestId ||
+                !this.terrainInspectorEnabled ||
+                this.terrainInspectorControl
+              ) {
+                return;
+              }
+              this.terrainInspectorControl = new TerrainInspectorControl(
+                this.map,
+                this.geolocateControl,
+              );
+              this.terrainInspectorControl.terrainExaggeration =
+                this.terrainExaggeration;
+              this.map.addControl(this.terrainInspectorControl, "bottom-left");
+            })
+            .catch((error) => {
+              console.error("Failed to load TerrainInspectorControl:", error);
+            });
         }
       } else {
         if (this.terrainInspectorControl) {
