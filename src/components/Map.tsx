@@ -14,21 +14,21 @@ import {
   CameraPosition,
   CameraPositionManager,
 } from "../utils/CameraPositionManager";
-import { Track } from "../utils/TrackParser";
+import type { Track } from "../utils/TrackParser";
 import { computeCameraPositionFromHint } from "./CameraPosition";
 import { EsriAttribution } from "./EsriAttribution";
 import EventBus from "./EventBus";
-import { InfoControl } from "./InfoControl";
+import type { InfoControl } from "./InfoControl";
 import { LogoControl } from "./LogoControl";
+import { panToZoomLevel } from "./MapConstants";
 import { getFilterRules } from "./MapFilterRules";
 import { MapInteractionManager } from "./MapInteractionManager";
 import { getVisibleSkiAreasCount } from "./MapVisibilityUtils";
 import { registerSatelliteTileProtocol } from "./SatelliteTileProtocol";
 import { SearchBarControl } from "./SearchBarControl";
 import { SelectedObject } from "./SelectedObject";
-import { panToZoomLevel } from "./SkiAreaInfo";
-import { SlopeTerrainRenderer } from "./SlopeTerrainRenderer";
-import { TerrainInspectorControl } from "./TerrainInspectorControl";
+import type { SlopeTerrainRenderer } from "./SlopeTerrainRenderer";
+import type { TerrainInspectorControl } from "./TerrainInspectorControl";
 import { CameraTarget } from "./URLHistory";
 import {
   addUnitSystemChangeListener_NonReactive,
@@ -41,6 +41,7 @@ export class Map {
 
   private eventBus: EventBus;
   private infoControl: InfoControl | null = null;
+  private infoControlRequestId = 0;
   private searchBarControl: SearchBarControl;
   private markers: maplibregl.Marker[];
   private tracks: Track[] = [];
@@ -60,9 +61,12 @@ export class Map {
   private terrainExaggeration = 1;
   private baseHillshadeExaggeration: Record<string, number> = {};
   private terrainInspectorControl: TerrainInspectorControl | null = null;
+  private terrainInspectorRequestId = 0;
   private currentSlopeOverlay: MapStyleOverlay | null = null;
 
   private slopeRenderer: SlopeTerrainRenderer | null = null;
+  private slopeRendererPromise: Promise<SlopeTerrainRenderer> | null = null;
+  private slopeOverlayRequestId = 0;
   private sunExposureDate: Date = new Date(new Date().getFullYear(), 0, 15);
   private cameraPositionManager: CameraPositionManager;
 
@@ -260,6 +264,7 @@ export class Map {
   };
 
   setSelectedObject = (selectedObject: SelectedObject | null) => {
+    const requestId = ++this.infoControlRequestId;
     const viewportHint = selectedObject?.feature?.properties.viewportHint;
     if (
       selectedObject?.pan !== undefined &&
@@ -294,8 +299,17 @@ export class Map {
       selectedObject.feature &&
       selectedObject.showInfo
     ) {
-      this.infoControl = new InfoControl(selectedObject, this.eventBus);
-      this.map.addControl(this.infoControl);
+      import("./InfoControl")
+        .then(({ InfoControl }) => {
+          if (requestId !== this.infoControlRequestId) {
+            return;
+          }
+          this.infoControl = new InfoControl(selectedObject, this.eventBus);
+          this.map.addControl(this.infoControl);
+        })
+        .catch((error) => {
+          console.error("Failed to load InfoControl:", error);
+        });
     }
   };
 
@@ -592,54 +606,54 @@ export class Map {
         }
 
         // Add slope terrain overlay if enabled
-        if (isSlopeOverlay(this.currentSlopeOverlay)) {
-          const slopeRenderer = this.ensureSlopeRenderer();
-          if (slopeRenderer.checkSupport()) {
-            slopeRenderer.registerSlopeProtocol();
-            // Add slope terrain source with style parameter
-            const sourceName = `slope-terrain-${this.currentSlopeOverlay}`;
-            if (!baseStyle.sources[sourceName]) {
-              // Include date in URL for SunExposure style to enable proper caching
-              let tileUrl = `slope-terrain://${this.currentSlopeOverlay}`;
-              if (
-                this.currentSlopeOverlay === MapStyleOverlay.SunExposure &&
-                slopeRenderer.sunExposureDate
-              ) {
-                const date = slopeRenderer.sunExposureDate;
-                const dayOfYear =
-                  Math.floor(
-                    (date.getTime() -
-                      new Date(date.getFullYear(), 0, 1).getTime()) /
-                      (1000 * 60 * 60 * 24),
-                  ) + 1;
-                tileUrl += `/${dayOfYear}`;
-              }
-              tileUrl += `/${this.demSource.sharedDemProtocolUrl}`;
-
-              baseStyle.sources[sourceName] = {
-                type: "raster",
-                tiles: [tileUrl],
-                tileSize: 512,
-                minzoom: 5,
-                maxzoom: 16,
-              };
+        if (
+          isSlopeOverlay(this.currentSlopeOverlay) &&
+          this.slopeRenderer?.checkSupport()
+        ) {
+          this.slopeRenderer.registerSlopeProtocol();
+          // Add slope terrain source with style parameter
+          const sourceName = `slope-terrain-${this.currentSlopeOverlay}`;
+          if (!baseStyle.sources[sourceName]) {
+            // Include date in URL for SunExposure style to enable proper caching
+            let tileUrl = `slope-terrain://${this.currentSlopeOverlay}`;
+            if (
+              this.currentSlopeOverlay === MapStyleOverlay.SunExposure &&
+              this.slopeRenderer.sunExposureDate
+            ) {
+              const date = this.slopeRenderer.sunExposureDate;
+              const dayOfYear =
+                Math.floor(
+                  (date.getTime() -
+                    new Date(date.getFullYear(), 0, 1).getTime()) /
+                    (1000 * 60 * 60 * 24),
+                ) + 1;
+              tileUrl += `/${dayOfYear}`;
             }
+            tileUrl += `/${this.demSource.sharedDemProtocolUrl}`;
 
-            // Add slope terrain layer after the park layer
-            const baseIndex = baseStyle.layers.findIndex(
-              (layer) => layer.id === "park" || layer.id === "satellite",
-            );
-            const insertIndex =
-              baseIndex >= 0 ? baseIndex + 1 : baseStyle.layers.length;
-            baseStyle.layers.splice(insertIndex, 0, {
-              id: "slope-terrain-overlay",
+            baseStyle.sources[sourceName] = {
               type: "raster",
-              source: sourceName,
-              paint: {
-                "raster-opacity": 0.3,
-              },
-            });
+              tiles: [tileUrl],
+              tileSize: 512,
+              minzoom: 5,
+              maxzoom: 16,
+            };
           }
+
+          // Add slope terrain layer after the park layer
+          const baseIndex = baseStyle.layers.findIndex(
+            (layer) => layer.id === "park" || layer.id === "satellite",
+          );
+          const insertIndex =
+            baseIndex >= 0 ? baseIndex + 1 : baseStyle.layers.length;
+          baseStyle.layers.splice(insertIndex, 0, {
+            id: "slope-terrain-overlay",
+            type: "raster",
+            source: sourceName,
+            paint: {
+              "raster-opacity": 0.3,
+            },
+          });
         }
 
         // Add track layers
@@ -792,33 +806,73 @@ export class Map {
     this.updateVisibleSkiAreasCountUnthrottled,
   );
 
-  private ensureSlopeRenderer = (): SlopeTerrainRenderer => {
-    if (!this.slopeRenderer) {
-      this.slopeRenderer = new SlopeTerrainRenderer(this.demSource);
-      this.slopeRenderer.sunExposureDate = this.sunExposureDate;
+  private loadSlopeRenderer = (): Promise<SlopeTerrainRenderer> => {
+    if (this.slopeRenderer) {
+      return Promise.resolve(this.slopeRenderer);
     }
-    return this.slopeRenderer;
+
+    if (!this.slopeRendererPromise) {
+      this.slopeRendererPromise = import("./SlopeTerrainRenderer")
+        .then(({ SlopeTerrainRenderer }) => {
+          const renderer = new SlopeTerrainRenderer(this.demSource);
+          renderer.sunExposureDate = this.sunExposureDate;
+          this.slopeRenderer = renderer;
+          return renderer;
+        })
+        .catch((error) => {
+          this.slopeRendererPromise = null;
+          throw error;
+        });
+    }
+
+    return this.slopeRendererPromise;
   };
 
   setSlopeOverlay = (overlay: MapStyleOverlay | null) => {
-    this.waitForMapLoaded(() => {
-      if (overlay === this.currentSlopeOverlay) {
-        return; // No change needed
-      }
+    const requestId = ++this.slopeOverlayRequestId;
 
-      // Lazily initialize slope renderer and check WebGL 2 support when enabling slope overlay
-      if (isSlopeOverlay(overlay)) {
-        const slopeRenderer = this.ensureSlopeRenderer();
-        if (!slopeRenderer.checkSupport()) {
-          console.error("Slope terrain rendering requires WebGL 2 support");
-          return;
-        }
-        slopeRenderer.registerSlopeProtocol();
+    if (isSlopeOverlay(overlay)) {
+      this.loadSlopeRenderer()
+        .then((renderer) => {
+          this.waitForMapLoaded(() => {
+            if (
+              requestId !== this.slopeOverlayRequestId ||
+              overlay === this.currentSlopeOverlay
+            ) {
+              return;
+            }
+
+            if (!renderer.checkSupport()) {
+              console.error("Slope terrain rendering requires WebGL 2 support");
+              return;
+            }
+
+            renderer.registerSlopeProtocol();
+            this.currentSlopeOverlay = overlay;
+
+            // Refresh the style to add the slope terrain layer
+            if (this.currentStyle !== null) {
+              this.setStyle(this.currentStyle);
+            }
+          });
+        })
+        .catch((error) => {
+          console.error("Failed to load SlopeTerrainRenderer:", error);
+        });
+      return;
+    }
+
+    this.waitForMapLoaded(() => {
+      if (
+        requestId !== this.slopeOverlayRequestId ||
+        overlay === this.currentSlopeOverlay
+      ) {
+        return; // No change needed
       }
 
       this.currentSlopeOverlay = overlay;
 
-      // Refresh the style to add/remove the slope terrain layer
+      // Refresh the style to remove the slope terrain layer
       if (this.currentStyle !== null) {
         this.setStyle(this.currentStyle);
       }
@@ -888,7 +942,12 @@ export class Map {
 
   setTerrainInspectorEnabled = (enabled: boolean) => {
     this.terrainInspectorEnabled = enabled;
+    const requestId = ++this.terrainInspectorRequestId;
     this.waitForMapLoaded(() => {
+      if (requestId !== this.terrainInspectorRequestId) {
+        return;
+      }
+
       if (enabled) {
         if (!this.terrainEnabled) {
           const terrainSource = this.map.getSource("terrain");
@@ -900,13 +959,26 @@ export class Map {
           }
         }
         if (!this.terrainInspectorControl) {
-          this.terrainInspectorControl = new TerrainInspectorControl(
-            this.map,
-            this.geolocateControl,
-          );
-          this.terrainInspectorControl.terrainExaggeration =
-            this.terrainExaggeration;
-          this.map.addControl(this.terrainInspectorControl, "bottom-left");
+          import("./TerrainInspectorControl")
+            .then(({ TerrainInspectorControl }) => {
+              if (
+                requestId !== this.terrainInspectorRequestId ||
+                !this.terrainInspectorEnabled ||
+                this.terrainInspectorControl
+              ) {
+                return;
+              }
+              this.terrainInspectorControl = new TerrainInspectorControl(
+                this.map,
+                this.geolocateControl,
+              );
+              this.terrainInspectorControl.terrainExaggeration =
+                this.terrainExaggeration;
+              this.map.addControl(this.terrainInspectorControl, "bottom-left");
+            })
+            .catch((error) => {
+              console.error("Failed to load TerrainInspectorControl:", error);
+            });
         }
       } else {
         if (this.terrainInspectorControl) {

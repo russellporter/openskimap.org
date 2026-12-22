@@ -1,60 +1,60 @@
 import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
-import { lazy, Suspense } from "react";
+import { lazy } from "react";
 import * as ReactDOM from "react-dom/client";
-import { AboutModal } from "./components/AboutModal";
 import { editMap } from "./components/ExternalURLOpener";
-import { GpxDropZone } from "./components/GpxDropZone";
 import { LayersControl } from "./components/LayersControl";
-import { LayersModal } from "./components/LayersModal";
-import { LegalModal } from "./components/LegalModal";
-import { LegendModal } from "./components/LegendModal";
+import { LazyOverlay } from "./components/LazyOverlay";
 import { Map } from "./components/Map";
-import { SettingsModal } from "./components/SettingsModal";
-import Sidebar from "./components/Sidebar";
 import State, { getInitialState, StateChanges } from "./components/State";
 import StateReducer from "./components/StateReducer";
 import { Themed } from "./components/Themed";
-import { TrackDrawingControls } from "./components/TrackDrawingControls";
-import { TrackDrawingManager } from "./components/TrackDrawingManager";
+import type { TrackDrawingManager } from "./components/TrackDrawingManager";
 import { setUnitSystem } from "./components/UnitSystemManager";
 import { getURLState, updateURL } from "./components/URLHistory";
 import { updatePageMetadata } from "./components/utils/PageMetadata";
 import "./index.css";
 import { CameraPositionManager } from "./utils/CameraPositionManager";
-import { readGpxFile } from "./utils/TrackParser";
+import { preloadFeatures } from "./preloadFeatures";
 import "./registerServiceWorker";
 
+const AboutModal = lazy(() =>
+  import("./components/AboutModal").then((m) => ({ default: m.AboutModal })),
+);
+const GpxDropZone = lazy(() =>
+  import("./components/GpxDropZone").then((m) => ({ default: m.GpxDropZone })),
+);
+const LayersModal = lazy(() =>
+  import("./components/LayersModal").then((m) => ({ default: m.LayersModal })),
+);
+const LegalModal = lazy(() =>
+  import("./components/LegalModal").then((m) => ({ default: m.LegalModal })),
+);
+const LegendModal = lazy(() =>
+  import("./components/LegendModal").then((m) => ({ default: m.LegendModal })),
+);
+const SettingsModal = lazy(() =>
+  import("./components/SettingsModal").then((m) => ({
+    default: m.SettingsModal,
+  })),
+);
+const Sidebar = lazy(() => import("./components/Sidebar"));
 const Snowcast = lazy(() => import("./weather/Snowcast"));
+const TrackDrawingControls = lazy(() =>
+  import("./components/TrackDrawingControls").then((m) => ({
+    default: m.TrackDrawingControls,
+  })),
+);
 
 function initialize() {
-  const weatherRoot = ReactDOM.createRoot(document.getElementById("snowcast")!);
-  const sidebarRoot = ReactDOM.createRoot(document.getElementById("sidebar")!);
-  const aboutRoot = ReactDOM.createRoot(
-    document.getElementById("about-modal")!,
-  );
-  const legalRoot = ReactDOM.createRoot(
-    document.getElementById("legal-modal")!,
-  );
-  const settingsRoot = ReactDOM.createRoot(
-    document.getElementById("settings-modal")!,
-  );
-  const layersRoot = ReactDOM.createRoot(
-    document.getElementById("layers-modal")!,
-  );
-  const legendRoot = ReactDOM.createRoot(
-    document.getElementById("legend-modal")!,
-  );
-  const trackDrawingRoot = ReactDOM.createRoot(
-    document.getElementById("track-drawing-controls")!,
-  );
-  const gpxDropZoneRoot = ReactDOM.createRoot(
-    document.getElementById("gpx-drop-zone")!,
+  const overlaysRoot = ReactDOM.createRoot(
+    document.getElementById("overlays")!,
   );
 
   // Track drawing manager - declared early so it's available in update function closure
   let trackDrawingManager: TrackDrawingManager | null = null;
+  let trackDrawingLoadToken = 0;
   // Map reference - will be set after map is created
   let mapInstance: Map | null = null;
   // Track drag state for GPX drop zone
@@ -92,10 +92,100 @@ function initialize() {
     return false;
   }
 
-  function renderDropZone() {
-    gpxDropZoneRoot.render(
+  // Once opened, dialogs stay mounted so that they can animate when closing.
+  const openedOverlays = new Set<string>();
+  function hasOpened(name: string, open: boolean): boolean {
+    if (open) openedOverlays.add(name);
+    return openedOverlays.has(name);
+  }
+
+  function renderOverlays(state: State) {
+    const showSnowcast = Boolean(state.snowcast || state.snowcastRequest);
+    const trackLength = state.isDrawingTrack
+      ? calculateDrawingTrackLength(state.drawingTrackCoordinates)
+      : 0;
+
+    overlaysRoot.render(
       <Themed>
-        <GpxDropZone visible={isDraggingFile} />
+        {showSnowcast && (
+          <LazyOverlay>
+            <Snowcast
+              elevationAt={map.elevationAt}
+              map={map.getMaplibreMap()}
+              store={store}
+              active={state.snowcast}
+              request={state.snowcastRequest}
+              drawing={state.isDrawingTrack}
+              featureOpen={!!state.selectedObject?.showInfo}
+            />
+          </LazyOverlay>
+        )}
+        {hasOpened("sidebar", state.sidebarOpen) && (
+          <LazyOverlay>
+            <Sidebar eventBus={store} open={state.sidebarOpen} />
+          </LazyOverlay>
+        )}
+        {hasOpened("aboutInfo", state.aboutInfoOpen) && (
+          <LazyOverlay>
+            <AboutModal eventBus={store} open={state.aboutInfoOpen} />
+          </LazyOverlay>
+        )}
+        {hasOpened("legal", state.legalOpen) && (
+          <LazyOverlay>
+            <LegalModal eventBus={store} open={state.legalOpen} />
+          </LazyOverlay>
+        )}
+        {hasOpened("legend", state.legendOpen) && (
+          <LazyOverlay>
+            <LegendModal
+              eventBus={store}
+              open={state.legendOpen}
+              mapCenter={map.getCenter()}
+              section={state.legendSection}
+            />
+          </LazyOverlay>
+        )}
+        {hasOpened("settings", state.settingsOpen) && (
+          <LazyOverlay>
+            <SettingsModal
+              eventBus={store}
+              open={state.settingsOpen}
+              unitSystem={state.unitSystem}
+              terrainInspectorEnabled={state.terrainInspectorEnabled}
+              terrainExaggeration={state.terrainExaggeration}
+            />
+          </LazyOverlay>
+        )}
+        {hasOpened("layers", state.layersOpen) && (
+          <LazyOverlay>
+            <LayersModal
+              eventBus={store}
+              open={state.layersOpen}
+              currentMapStyle={state.mapStyle}
+              currentMapStyleOverlay={state.mapStyleOverlay}
+              snowcast={state.snowcast}
+              tracks={state.tracks}
+              sunExposureDate={state.sunExposureDate}
+              mapFilters={state.mapFilters}
+              visibleSkiAreasCount={state.visibleSkiAreasCount}
+            />
+          </LazyOverlay>
+        )}
+        {state.isDrawingTrack && (
+          <LazyOverlay>
+            <TrackDrawingControls
+              eventBus={store}
+              isDrawing={state.isDrawingTrack}
+              pointCount={state.drawingTrackCoordinates.length}
+              trackLength={trackLength}
+            />
+          </LazyOverlay>
+        )}
+        {isDraggingFile && (
+          <LazyOverlay>
+            <GpxDropZone visible={isDraggingFile} />
+          </LazyOverlay>
+        )}
       </Themed>,
     );
   }
@@ -105,7 +195,7 @@ function initialize() {
     dragCounter++;
     if (hasGpxFile(event) && dragCounter === 1) {
       isDraggingFile = true;
-      renderDropZone();
+      renderOverlays(store._state);
     }
   }
 
@@ -114,7 +204,7 @@ function initialize() {
     dragCounter--;
     if (dragCounter === 0) {
       isDraggingFile = false;
-      renderDropZone();
+      renderOverlays(store._state);
     }
   }
 
@@ -129,7 +219,7 @@ function initialize() {
     event.preventDefault();
     dragCounter = 0;
     isDraggingFile = false;
-    renderDropZone();
+    renderOverlays(store._state);
 
     if (!event.dataTransfer) return;
 
@@ -138,6 +228,7 @@ function initialize() {
       const file = files[i];
       if (file.name.toLowerCase().endsWith(".gpx")) {
         try {
+          const { readGpxFile } = await import("./utils/TrackParser");
           const tracks = await readGpxFile(file);
           for (const track of tracks) {
             store.addTrack(track);
@@ -156,9 +247,6 @@ function initialize() {
   document.addEventListener("dragleave", handleDragLeave);
   document.addEventListener("dragover", handleDragOver);
   document.addEventListener("drop", handleDrop);
-
-  // Initial render of drop zone (hidden)
-  renderDropZone();
 
   maplibregl.setWorkerUrl(maplibreWorkerUrl);
   maplibregl.setRTLTextPlugin(
@@ -222,30 +310,6 @@ function initialize() {
           history.replaceState(history.state, "", url);
       }
     }
-    if (
-      changes.snowcast !== undefined ||
-      changes.snowcastRequest !== undefined ||
-      changes.isDrawingTrack !== undefined ||
-      changes.selectedObject !== undefined
-    ) {
-      weatherRoot.render(
-        (state.snowcast || state.snowcastRequest) && (
-          <Themed>
-            <Suspense fallback={null}>
-              <Snowcast
-                elevationAt={map.elevationAt}
-                map={map.getMaplibreMap()}
-                store={store}
-                active={state.snowcast}
-                request={state.snowcastRequest}
-                drawing={state.isDrawingTrack}
-                featureOpen={!!state.selectedObject?.showInfo}
-              />
-            </Suspense>
-          </Themed>
-        ),
-      );
-    }
     if (changes.mapStyleOverlay !== undefined) {
       localStorage.setItem(
         "mapStyleOverlay",
@@ -258,66 +322,6 @@ function initialize() {
       localStorage.setItem(
         "sunExposureDate",
         state.sunExposureDate.toISOString(),
-      );
-    }
-
-    if (changes.sidebarOpen !== undefined) {
-      sidebarRoot.render(
-        <Themed>
-          <Sidebar eventBus={store} open={state.sidebarOpen} />
-        </Themed>,
-      );
-    }
-
-    if (changes.aboutInfoOpen !== undefined) {
-      aboutRoot.render(
-        <Themed>
-          <AboutModal eventBus={store} open={state.aboutInfoOpen} />
-        </Themed>,
-      );
-    }
-
-    if (changes.legalOpen !== undefined) {
-      legalRoot.render(
-        <Themed>
-          <LegalModal eventBus={store} open={state.legalOpen} />
-        </Themed>,
-      );
-    }
-
-    if (
-      changes.legendOpen !== undefined ||
-      changes.legendSection !== undefined
-    ) {
-      const mapCenter = map.getCenter();
-      legendRoot.render(
-        <Themed>
-          <LegendModal
-            eventBus={store}
-            open={state.legendOpen}
-            mapCenter={mapCenter}
-            section={state.legendSection}
-          />
-        </Themed>,
-      );
-    }
-
-    if (
-      changes.settingsOpen !== undefined ||
-      changes.unitSystem !== undefined ||
-      changes.terrainInspectorEnabled !== undefined ||
-      changes.terrainExaggeration !== undefined
-    ) {
-      settingsRoot.render(
-        <Themed>
-          <SettingsModal
-            eventBus={store}
-            open={state.settingsOpen}
-            unitSystem={state.unitSystem}
-            terrainInspectorEnabled={state.terrainInspectorEnabled}
-            terrainExaggeration={state.terrainExaggeration}
-          />
-        </Themed>,
       );
     }
 
@@ -335,33 +339,6 @@ function initialize() {
         String(state.terrainExaggeration),
       );
       map.setTerrainExaggeration(state.terrainExaggeration);
-    }
-
-    if (
-      changes.layersOpen !== undefined ||
-      changes.mapStyle !== undefined ||
-      changes.mapStyleOverlay !== undefined ||
-      changes.snowcast !== undefined ||
-      changes.tracks !== undefined ||
-      changes.sunExposureDate !== undefined ||
-      changes.mapFilters !== undefined ||
-      changes.visibleSkiAreasCount !== undefined
-    ) {
-      layersRoot.render(
-        <Themed>
-          <LayersModal
-            eventBus={store}
-            open={state.layersOpen}
-            currentMapStyle={state.mapStyle}
-            currentMapStyleOverlay={state.mapStyleOverlay}
-            snowcast={state.snowcast}
-            tracks={state.tracks}
-            sunExposureDate={state.sunExposureDate}
-            mapFilters={state.mapFilters}
-            visibleSkiAreasCount={state.visibleSkiAreasCount}
-          />
-        </Themed>,
-      );
     }
 
     if (changes.layersOpen !== undefined) {
@@ -412,15 +389,39 @@ function initialize() {
 
       if (state.isDrawingTrack) {
         // Start drawing
-        if (!trackDrawingManager) {
-          trackDrawingManager = new TrackDrawingManager(
-            mapInstance.getMaplibreMap(),
-            store,
-          );
+        const token = ++trackDrawingLoadToken;
+        if (trackDrawingManager) {
+          trackDrawingManager.startDrawing();
+        } else {
+          const activeMap = mapInstance;
+          import("./components/TrackDrawingManager")
+            .then(({ TrackDrawingManager }) => {
+              if (
+                token !== trackDrawingLoadToken ||
+                !store._state.isDrawingTrack
+              ) {
+                return;
+              }
+              if (!trackDrawingManager) {
+                trackDrawingManager = new TrackDrawingManager(
+                  activeMap.getMaplibreMap(),
+                  store,
+                );
+              }
+              trackDrawingManager.startDrawing();
+              if (store._state.drawingTrackCoordinates.length > 0) {
+                trackDrawingManager.updateCoordinates(
+                  store._state.drawingTrackCoordinates,
+                );
+              }
+            })
+            .catch((error) => {
+              console.error("Failed to load TrackDrawingManager:", error);
+            });
         }
-        trackDrawingManager.startDrawing();
       } else {
-        // Stop drawing
+        // Stop drawing and invalidate any in-flight import
+        trackDrawingLoadToken++;
         if (trackDrawingManager) {
           trackDrawingManager.stopDrawing();
         }
@@ -432,24 +433,30 @@ function initialize() {
       trackDrawingManager.updateCoordinates(state.drawingTrackCoordinates);
     }
 
-    // Update track drawing controls UI
     if (
+      changes.snowcast !== undefined ||
+      changes.snowcastRequest !== undefined ||
+      changes.sidebarOpen !== undefined ||
+      changes.aboutInfoOpen !== undefined ||
+      changes.legalOpen !== undefined ||
+      changes.legendOpen !== undefined ||
+      changes.legendSection !== undefined ||
+      changes.settingsOpen !== undefined ||
+      changes.unitSystem !== undefined ||
+      changes.terrainInspectorEnabled !== undefined ||
+      changes.terrainExaggeration !== undefined ||
+      changes.layersOpen !== undefined ||
+      changes.mapStyle !== undefined ||
+      changes.mapStyleOverlay !== undefined ||
+      changes.tracks !== undefined ||
+      changes.sunExposureDate !== undefined ||
+      changes.mapFilters !== undefined ||
+      changes.visibleSkiAreasCount !== undefined ||
       changes.isDrawingTrack !== undefined ||
-      changes.drawingTrackCoordinates !== undefined
+      changes.drawingTrackCoordinates !== undefined ||
+      changes.selectedObject !== undefined
     ) {
-      const trackLength = calculateDrawingTrackLength(
-        state.drawingTrackCoordinates,
-      );
-      trackDrawingRoot.render(
-        <Themed>
-          <TrackDrawingControls
-            eventBus={store}
-            isDrawing={state.isDrawingTrack}
-            pointCount={state.drawingTrackCoordinates.length}
-            trackLength={trackLength}
-          />
-        </Themed>,
-      );
+      renderOverlays(state);
     }
   }
 
@@ -480,4 +487,10 @@ function initialize() {
   }
 }
 
-window.addEventListener("load", initialize);
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", initialize, { once: true });
+} else {
+  initialize();
+}
+
+preloadFeatures();

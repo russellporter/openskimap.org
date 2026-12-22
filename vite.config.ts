@@ -58,6 +58,26 @@ export default defineConfig({
   build: {
     outDir: "dist",
     sourcemap: true,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: "vendor-maplibre",
+              test: /node_modules[\\/]maplibre-gl[\\/]/,
+            },
+            {
+              name: "vendor-react",
+              test: /node_modules[\\/](?:react|react-dom|scheduler)[\\/]/,
+            },
+            {
+              name: "vendor-mui",
+              test: /node_modules[\\/]@mui[\\/]material[\\/]/,
+            },
+          ],
+        },
+      },
+    },
   },
 
   // Resolve configuration

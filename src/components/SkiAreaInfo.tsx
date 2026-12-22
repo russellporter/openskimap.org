@@ -26,7 +26,7 @@ import { SourceSummary } from "./SourceSummary";
 import { StatusIcon } from "./StatusIcon";
 import * as UnitHelpers from "./utils/UnitHelpers";
 
-export const panToZoomLevel = 12.5;
+export { panToZoomLevel } from "./MapConstants";
 
 interface SkiAreaPopupProps {
   feature: SkiAreaFeature;
