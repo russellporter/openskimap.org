@@ -84,13 +84,38 @@ function hslToRgb(hslString: string): { r: number; g: number; b: number } {
   return { r, g, b };
 }
 
+interface CompiledProgram {
+  program: WebGLProgram;
+  attributes: {
+    position: number;
+    texCoord: number;
+  };
+  uniforms: {
+    texture: WebGLUniformLocation | null;
+    lowResTexture: WebGLUniformLocation | null;
+    lowResScale: WebGLUniformLocation | null;
+    lowResOffset: WebGLUniformLocation | null;
+    zoomLevel: WebGLUniformLocation | null;
+    latitude: WebGLUniformLocation | null;
+    longitude: WebGLUniformLocation | null;
+    tileX: WebGLUniformLocation | null;
+    tileY: WebGLUniformLocation | null;
+    difficultyConvention: WebGLUniformLocation | null;
+    style: WebGLUniformLocation | null;
+    dayOfYear: WebGLUniformLocation | null;
+  };
+}
+
 export class SlopeTerrainRenderer {
   private canvas: OffscreenCanvas | null = null;
   private gl: WebGL2RenderingContext | null = null;
-  private programs: Map<MapStyleOverlay, WebGLProgram> = new Map();
+  private programs: Map<MapStyleOverlay, CompiledProgram> = new Map();
   private positionBuffer: WebGLBuffer | null = null;
   private texCoordBuffer: WebGLBuffer | null = null;
-  private isSupported: boolean = false;
+  private isSupported: boolean | null = null;
+  private hasFloatLinear: boolean = false;
+  private protocolRegistered: boolean = false;
+  private emptyTileImageData: ImageData | null = null;
   private demSource: InstanceType<typeof mlcontour.DemSource>;
   private texturePool: TexturePool | null = null;
   public sunExposureDate: Date = new Date(new Date().getFullYear(), 0, 15); // Default Jan 15
@@ -854,20 +879,36 @@ export class SlopeTerrainRenderer {
 
   public constructor(demSource: InstanceType<typeof mlcontour.DemSource>) {
     this.demSource = demSource;
+  }
+
+  private ensureInitialized(): boolean {
+    if (this.isSupported !== null) {
+      return this.isSupported;
+    }
+
+    if (typeof OffscreenCanvas === "undefined") {
+      this.isSupported = false;
+      console.warn(
+        "WebGL is not supported on this device. Slope terrain rendering will not be available.",
+      );
+      return false;
+    }
 
     // Always use OffscreenCanvas for optimal performance
-    this.canvas = new OffscreenCanvas(512, 512);
-    this.isSupported = this.initWebGL(this.canvas);
+    const canvas = new OffscreenCanvas(512, 512);
+    this.isSupported = this.initWebGL(canvas);
 
     if (!this.isSupported) {
       console.warn(
         "WebGL is not supported on this device. Slope terrain rendering will not be available.",
       );
     }
+
+    return this.isSupported;
   }
 
   public checkSupport(): boolean {
-    return this.isSupported;
+    return this.ensureInitialized();
   }
 
   private createShader(
@@ -939,6 +980,50 @@ export class SlopeTerrainRenderer {
     return program;
   }
 
+  private getOrCreateProgram(
+    gl: WebGL2RenderingContext,
+    style: MapStyleOverlay,
+  ): CompiledProgram | null {
+    const cached = this.programs.get(style);
+    if (cached) {
+      return cached;
+    }
+
+    const program = this.createProgram(gl, style);
+    if (!program) {
+      console.error(`Failed to create program for style: ${style}`);
+      return null;
+    }
+
+    const compiled: CompiledProgram = {
+      program,
+      attributes: {
+        position: gl.getAttribLocation(program, "a_position"),
+        texCoord: gl.getAttribLocation(program, "a_texCoord"),
+      },
+      uniforms: {
+        texture: gl.getUniformLocation(program, "u_texture"),
+        lowResTexture: gl.getUniformLocation(program, "u_lowResTexture"),
+        lowResScale: gl.getUniformLocation(program, "u_lowResScale"),
+        lowResOffset: gl.getUniformLocation(program, "u_lowResOffset"),
+        zoomLevel: gl.getUniformLocation(program, "u_zoomLevel"),
+        latitude: gl.getUniformLocation(program, "u_latitude"),
+        longitude: gl.getUniformLocation(program, "u_longitude"),
+        tileX: gl.getUniformLocation(program, "u_tileX"),
+        tileY: gl.getUniformLocation(program, "u_tileY"),
+        difficultyConvention: gl.getUniformLocation(
+          program,
+          "u_difficultyConvention",
+        ),
+        style: gl.getUniformLocation(program, "u_style"),
+        dayOfYear: gl.getUniformLocation(program, "u_dayOfYear"),
+      },
+    };
+
+    this.programs.set(style, compiled);
+    return compiled;
+  }
+
   private initWebGL(canvas: OffscreenCanvas): boolean {
     this.canvas = canvas;
     // Only support WebGL 2
@@ -951,19 +1036,9 @@ export class SlopeTerrainRenderer {
 
     // Check for required extensions
     gl.getExtension("EXT_color_buffer_float");
-    gl.getExtension("OES_texture_float_linear");
+    this.hasFloatLinear = Boolean(gl.getExtension("OES_texture_float_linear"));
 
     this.gl = gl;
-
-    // Create programs for each style
-    for (const style of Object.values(MapStyleOverlay)) {
-      const program = this.createProgram(gl, style);
-      if (!program) {
-        console.error(`Failed to create program for style: ${style}`);
-        return false;
-      }
-      this.programs.set(style, program);
-    }
 
     // Setup buffers
     this.positionBuffer = gl.createBuffer();
@@ -973,7 +1048,9 @@ export class SlopeTerrainRenderer {
 
     this.texCoordBuffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.texCoordBuffer);
-    const texCoords = new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]);
+    // Flip V vertically so top-down OffscreenCanvas.transferToImageBitmap()
+    // matches bottom-up gl.readPixels() orientation (y=0 north, y=1 south).
+    const texCoords = new Float32Array([0, 1, 1, 1, 0, 0, 1, 0]);
     gl.bufferData(gl.ARRAY_BUFFER, texCoords, gl.STATIC_DRAW);
 
     // Initialize texture pool
@@ -996,18 +1073,24 @@ export class SlopeTerrainRenderer {
       height: number;
       data: Float32Array;
     } | null,
-  ): ImageData | null {
-    if (!this.isSupported) {
+  ): ImageBitmap | null {
+    if (!this.ensureInitialized()) {
       return null;
     }
 
     const gl = this.gl;
-    const program = this.programs.get(style);
     const canvas = this.canvas;
 
-    if (!gl || !program || !canvas) {
+    if (!gl || !canvas) {
       return null;
     }
+
+    const compiled = this.getOrCreateProgram(gl, style);
+    if (!compiled) {
+      return null;
+    }
+
+    const { program, attributes, uniforms } = compiled;
 
     // Calculate output size based on padding type
     let outputWidth: number, outputHeight: number;
@@ -1043,17 +1126,9 @@ export class SlopeTerrainRenderer {
     );
 
     // Configure texture parameters for float data
-    const hasFloatLinear = gl.getExtension("OES_texture_float_linear");
-    gl.texParameteri(
-      gl.TEXTURE_2D,
-      gl.TEXTURE_MIN_FILTER,
-      hasFloatLinear ? gl.LINEAR : gl.NEAREST,
-    );
-    gl.texParameteri(
-      gl.TEXTURE_2D,
-      gl.TEXTURE_MAG_FILTER,
-      hasFloatLinear ? gl.LINEAR : gl.NEAREST,
-    );
+    const filterMode = this.hasFloatLinear ? gl.LINEAR : gl.NEAREST;
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filterMode);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filterMode);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
@@ -1075,16 +1150,8 @@ export class SlopeTerrainRenderer {
         lowResDemTile.data,
       );
 
-      gl.texParameteri(
-        gl.TEXTURE_2D,
-        gl.TEXTURE_MIN_FILTER,
-        hasFloatLinear ? gl.LINEAR : gl.NEAREST,
-      );
-      gl.texParameteri(
-        gl.TEXTURE_2D,
-        gl.TEXTURE_MAG_FILTER,
-        hasFloatLinear ? gl.LINEAR : gl.NEAREST,
-      );
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filterMode);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filterMode);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
@@ -1096,20 +1163,17 @@ export class SlopeTerrainRenderer {
     gl.useProgram(program);
 
     // Bind position buffer
-    const positionLocation = gl.getAttribLocation(program, "a_position");
     gl.bindBuffer(gl.ARRAY_BUFFER, this.positionBuffer);
-    gl.enableVertexAttribArray(positionLocation);
-    gl.vertexAttribPointer(positionLocation, 2, gl.FLOAT, false, 0, 0);
+    gl.enableVertexAttribArray(attributes.position);
+    gl.vertexAttribPointer(attributes.position, 2, gl.FLOAT, false, 0, 0);
 
     // Bind texture coordinate buffer
-    const texCoordLocation = gl.getAttribLocation(program, "a_texCoord");
     gl.bindBuffer(gl.ARRAY_BUFFER, this.texCoordBuffer);
-    gl.enableVertexAttribArray(texCoordLocation);
-    gl.vertexAttribPointer(texCoordLocation, 2, gl.FLOAT, false, 0, 0);
+    gl.enableVertexAttribArray(attributes.texCoord);
+    gl.vertexAttribPointer(attributes.texCoord, 2, gl.FLOAT, false, 0, 0);
 
     // Set uniforms
-    const textureLocation = gl.getUniformLocation(program, "u_texture");
-    gl.uniform1i(textureLocation, 0);
+    gl.uniform1i(uniforms.texture, 0);
 
     // Set low-resolution texture uniform (if available)
     if (
@@ -1117,11 +1181,7 @@ export class SlopeTerrainRenderer {
       zoomLevel >= SlopeTerrainRenderer.COARSE_TERRAIN_ZOOM
     ) {
       console.log(`Setting up low-res texture uniforms for zoom ${zoomLevel}`);
-      const lowResTextureLocation = gl.getUniformLocation(
-        program,
-        "u_lowResTexture",
-      );
-      gl.uniform1i(lowResTextureLocation, 1);
+      gl.uniform1i(uniforms.lowResTexture, 1);
 
       // Calculate coordinate transformation parameters
       const lowResZoom = SlopeTerrainRenderer.COARSE_TERRAIN_ZOOM;
@@ -1140,58 +1200,26 @@ export class SlopeTerrainRenderer {
       const offsetX = (tileX - lowResX * lowResScale) / lowResScale;
       const offsetY = (tileY - lowResY * lowResScale) / lowResScale;
 
-      const lowResScaleLocation = gl.getUniformLocation(
-        program,
-        "u_lowResScale",
-      );
-      gl.uniform1f(lowResScaleLocation, lowResScale);
-
-      const lowResOffsetLocation = gl.getUniformLocation(
-        program,
-        "u_lowResOffset",
-      );
-      gl.uniform2f(lowResOffsetLocation, offsetX, offsetY);
+      gl.uniform1f(uniforms.lowResScale, lowResScale);
+      gl.uniform2f(uniforms.lowResOffset, offsetX, offsetY);
 
       console.log(
         `Low-res uniforms: scale=${lowResScale}, offset=(${offsetX}, ${offsetY})`,
       );
     } else {
       // Set default values when low-res texture is not available
-      const lowResTextureLocation = gl.getUniformLocation(
-        program,
-        "u_lowResTexture",
-      );
-      gl.uniform1i(lowResTextureLocation, 0); // Use high-res texture as fallback
-
-      const lowResScaleLocation = gl.getUniformLocation(
-        program,
-        "u_lowResScale",
-      );
-      gl.uniform1f(lowResScaleLocation, 1.0);
-
-      const lowResOffsetLocation = gl.getUniformLocation(
-        program,
-        "u_lowResOffset",
-      );
-      gl.uniform2f(lowResOffsetLocation, 0.0, 0.0);
+      gl.uniform1i(uniforms.lowResTexture, 0); // Use high-res texture as fallback
+      gl.uniform1f(uniforms.lowResScale, 1.0);
+      gl.uniform2f(uniforms.lowResOffset, 0.0, 0.0);
 
       console.log(`No low-res texture available for zoom ${zoomLevel}`);
     }
 
-    const zoomLocation = gl.getUniformLocation(program, "u_zoomLevel");
-    gl.uniform1f(zoomLocation, zoomLevel);
-
-    const latitudeLocation = gl.getUniformLocation(program, "u_latitude");
-    gl.uniform1f(latitudeLocation, latitude);
-
-    const longitudeLocation = gl.getUniformLocation(program, "u_longitude");
-    gl.uniform1f(longitudeLocation, longitude);
-
-    const tileXLocation = gl.getUniformLocation(program, "u_tileX");
-    gl.uniform1f(tileXLocation, tileX);
-
-    const tileYLocation = gl.getUniformLocation(program, "u_tileY");
-    gl.uniform1f(tileYLocation, tileY);
+    gl.uniform1f(uniforms.zoomLevel, zoomLevel);
+    gl.uniform1f(uniforms.latitude, latitude);
+    gl.uniform1f(uniforms.longitude, longitude);
+    gl.uniform1f(uniforms.tileX, tileX);
+    gl.uniform1f(uniforms.tileY, tileY);
 
     // Determine difficulty convention based on tile location
     const point = turf.point([longitude, latitude]);
@@ -1209,14 +1237,9 @@ export class SlopeTerrainRenderer {
         break;
     }
 
-    const conventionLocation = gl.getUniformLocation(
-      program,
-      "u_difficultyConvention",
-    );
-    gl.uniform1i(conventionLocation, conventionInt);
+    gl.uniform1i(uniforms.difficultyConvention, conventionInt);
 
     // Set style uniform (0 = Slope, 1 = DownhillDifficulty, 2 = Aspect, 3 = SunExposure, 4 = AvalancheSlopeClasses)
-    const styleLocation = gl.getUniformLocation(program, "u_style");
     let styleInt = 0;
     switch (style) {
       case MapStyleOverlay.Slope:
@@ -1235,7 +1258,7 @@ export class SlopeTerrainRenderer {
         styleInt = 4;
         break;
     }
-    gl.uniform1i(styleLocation, styleInt);
+    gl.uniform1i(uniforms.style, styleInt);
 
     // Calculate day of year for sun exposure calculation
     const selectedDate = date || new Date(new Date().getFullYear(), 0, 15); // Default to Jan 15
@@ -1246,25 +1269,15 @@ export class SlopeTerrainRenderer {
           (1000 * 60 * 60 * 24),
       ) + 1;
 
-    const dayOfYearLocation = gl.getUniformLocation(program, "u_dayOfYear");
-    gl.uniform1f(dayOfYearLocation, dayOfYear);
+    gl.uniform1f(uniforms.dayOfYear, dayOfYear);
 
     // Clear and draw
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-    // Read pixels back
-    const pixels = new Uint8Array(outputWidth * outputHeight * 4);
-    gl.readPixels(
-      0,
-      0,
-      outputWidth,
-      outputHeight,
-      gl.RGBA,
-      gl.UNSIGNED_BYTE,
-      pixels,
-    );
+    // Transfer rendered framebuffer directly to an ImageBitmap without GPU->CPU readback
+    const imageBitmap = canvas.transferToImageBitmap();
 
     // Return texture to pool instead of deleting
     this.texturePool!.releaseTexture(texture);
@@ -1274,12 +1287,7 @@ export class SlopeTerrainRenderer {
       this.texturePool!.releaseTexture(lowResTexture);
     }
 
-    // Create new ImageData with processed pixels
-    return new ImageData(
-      new Uint8ClampedArray(pixels),
-      outputWidth,
-      outputHeight,
-    );
+    return imageBitmap;
   }
 
   /**
@@ -1494,11 +1502,10 @@ export class SlopeTerrainRenderer {
   }
 
   public registerSlopeProtocol(): void {
-    if (!this.checkSupport()) {
-      console.error("Slope terrain rendering requires WebGL 2 support");
-      // Could show a user notification here
+    if (this.protocolRegistered) {
       return;
     }
+    this.protocolRegistered = true;
 
     maplibregl.addProtocol("slope-terrain", async (params) => {
       // Extract style, optional date, and DEM URL from the nested protocol format
@@ -1549,58 +1556,51 @@ export class SlopeTerrainRenderer {
       // Convert tile X coordinate to longitude
       const longitude = (x / Math.pow(2, zoomLevel)) * 360 - 180;
 
-      // Get the padded DEM tile data - use extended padding for sun exposure, minimal for others
-      const demTile =
-        style === MapStyleOverlay.SunExposure
-          ? await this.getExtendedPaddedDemTile(z, x, y)
-          : await this.getMinimalPaddedDemTile(z, x, y);
-
-      // Use fixed coarse terrain zoom for extended shadow casting (only needed for sun exposure)
+      // Get the padded DEM tile data - use extended padding for sun exposure, minimal for others.
+      // For sun exposure at zoom >= COARSE_TERRAIN_ZOOM, fetch high-res and coarse 3x3 grids in parallel.
       const lowResZoom = SlopeTerrainRenderer.COARSE_TERRAIN_ZOOM;
+      let demTile: {
+        width: number;
+        height: number;
+        data: Float32Array;
+      } | null;
       let lowResDemTile: {
         width: number;
         height: number;
         data: Float32Array;
       } | null = null;
 
-      if (style === MapStyleOverlay.SunExposure && z >= lowResZoom) {
-        // For sun exposure, load coarse terrain with extended padding for better shadow casting
-        const lowResScale = Math.pow(2, z - lowResZoom);
-        const lowResX = Math.floor(x / lowResScale);
-        const lowResY = Math.floor(y / lowResScale);
-        console.log(
-          `Loading low-res tile: z${lowResZoom}/${lowResX}/${lowResY} (scale: ${lowResScale}) for high-res z${z}/${x}/${y}`,
-        );
-        lowResDemTile = await this.getExtendedPaddedDemTile(
-          lowResZoom,
-          lowResX,
-          lowResY,
-        );
-        console.log(
-          `Low-res tile loaded:`,
-          lowResDemTile ? "SUCCESS" : "FAILED",
-        );
+      if (style === MapStyleOverlay.SunExposure) {
+        if (z >= lowResZoom) {
+          const lowResScale = Math.pow(2, z - lowResZoom);
+          const lowResX = Math.floor(x / lowResScale);
+          const lowResY = Math.floor(y / lowResScale);
+          console.log(
+            `Loading low-res tile: z${lowResZoom}/${lowResX}/${lowResY} (scale: ${lowResScale}) for high-res z${z}/${x}/${y}`,
+          );
+          [demTile, lowResDemTile] = await Promise.all([
+            this.getExtendedPaddedDemTile(z, x, y),
+            this.getExtendedPaddedDemTile(lowResZoom, lowResX, lowResY),
+          ]);
+          console.log(
+            `Low-res tile loaded:`,
+            lowResDemTile ? "SUCCESS" : "FAILED",
+          );
+        } else {
+          console.log(`Skipping low-res tile for style ${style} at zoom ${z}`);
+          demTile = await this.getExtendedPaddedDemTile(z, x, y);
+        }
       } else {
         console.log(`Skipping low-res tile for style ${style} at zoom ${z}`);
-        lowResDemTile = null;
+        demTile = await this.getMinimalPaddedDemTile(z, x, y);
       }
 
       if (!demTile) {
-        // Return transparent tile if no data
-        const canvas = document.createElement("canvas");
-        canvas.width = 512;
-        canvas.height = 512;
-        const context = canvas.getContext("2d");
-        if (context) {
-          context.clearRect(0, 0, 512, 512);
-          const blob = await new Promise<Blob | null>((resolve) =>
-            canvas.toBlob(resolve),
-          );
-          if (blob) {
-            return { data: await blob.arrayBuffer() };
-          }
+        // Return lightweight transparent ImageBitmap if no data
+        if (!this.emptyTileImageData) {
+          this.emptyTileImageData = new ImageData(1, 1);
         }
-        throw new Error("Failed to create empty tile");
+        return { data: await createImageBitmap(this.emptyTileImageData) };
       }
 
       // Convert dayOfYear back to date for sun exposure calculation
@@ -1614,7 +1614,7 @@ export class SlopeTerrainRenderer {
       }
 
       // Process the terrain data with our shader
-      const processedData = this.processTerrainTile(
+      const imageBitmap = this.processTerrainTile(
         demTile,
         zoomLevel,
         x,
@@ -1626,29 +1626,11 @@ export class SlopeTerrainRenderer {
         lowResDemTile,
       );
 
-      if (!processedData) {
+      if (!imageBitmap) {
         throw new Error("WebGL processing failed");
       }
 
-      // Convert ImageData to blob
-      const canvas = document.createElement("canvas");
-      canvas.width = processedData.width;
-      canvas.height = processedData.height;
-      const context = canvas.getContext("2d");
-      if (!context) {
-        throw new Error("Failed to get canvas context");
-      }
-
-      context.putImageData(processedData, 0, 0);
-      const blob = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob(resolve),
-      );
-
-      if (!blob) {
-        throw new Error("Failed to create blob");
-      }
-
-      return { data: await blob.arrayBuffer() };
+      return { data: imageBitmap };
     });
   }
 
