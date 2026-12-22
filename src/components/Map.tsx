@@ -63,6 +63,7 @@ export class Map {
   private currentSlopeOverlay: MapStyleOverlay | null = null;
 
   private slopeRenderer: SlopeTerrainRenderer | null = null;
+  private sunExposureDate: Date = new Date(new Date().getFullYear(), 0, 15);
   private cameraPositionManager: CameraPositionManager;
 
   constructor(
@@ -139,9 +140,6 @@ export class Map {
     });
 
     this.demSource.setupMaplibre(maplibregl);
-    // Initialize slope terrain renderer early
-    this.slopeRenderer = new SlopeTerrainRenderer(this.demSource);
-    this.slopeRenderer?.registerSlopeProtocol();
 
     // Register satellite tile protocol to filter empty tiles
     registerSatelliteTileProtocol();
@@ -594,53 +592,54 @@ export class Map {
         }
 
         // Add slope terrain overlay if enabled
-        if (
-          isSlopeOverlay(this.currentSlopeOverlay) &&
-          this.slopeRenderer?.checkSupport()
-        ) {
-          // Add slope terrain source with style parameter
-          const sourceName = `slope-terrain-${this.currentSlopeOverlay}`;
-          if (!baseStyle.sources[sourceName]) {
-            // Include date in URL for SunExposure style to enable proper caching
-            let tileUrl = `slope-terrain://${this.currentSlopeOverlay}`;
-            if (
-              this.currentSlopeOverlay === MapStyleOverlay.SunExposure &&
-              this.slopeRenderer?.sunExposureDate
-            ) {
-              const date = this.slopeRenderer.sunExposureDate;
-              const dayOfYear =
-                Math.floor(
-                  (date.getTime() -
-                    new Date(date.getFullYear(), 0, 1).getTime()) /
-                    (1000 * 60 * 60 * 24),
-                ) + 1;
-              tileUrl += `/${dayOfYear}`;
+        if (isSlopeOverlay(this.currentSlopeOverlay)) {
+          const slopeRenderer = this.ensureSlopeRenderer();
+          if (slopeRenderer.checkSupport()) {
+            slopeRenderer.registerSlopeProtocol();
+            // Add slope terrain source with style parameter
+            const sourceName = `slope-terrain-${this.currentSlopeOverlay}`;
+            if (!baseStyle.sources[sourceName]) {
+              // Include date in URL for SunExposure style to enable proper caching
+              let tileUrl = `slope-terrain://${this.currentSlopeOverlay}`;
+              if (
+                this.currentSlopeOverlay === MapStyleOverlay.SunExposure &&
+                slopeRenderer.sunExposureDate
+              ) {
+                const date = slopeRenderer.sunExposureDate;
+                const dayOfYear =
+                  Math.floor(
+                    (date.getTime() -
+                      new Date(date.getFullYear(), 0, 1).getTime()) /
+                      (1000 * 60 * 60 * 24),
+                  ) + 1;
+                tileUrl += `/${dayOfYear}`;
+              }
+              tileUrl += `/${this.demSource.sharedDemProtocolUrl}`;
+
+              baseStyle.sources[sourceName] = {
+                type: "raster",
+                tiles: [tileUrl],
+                tileSize: 512,
+                minzoom: 5,
+                maxzoom: 16,
+              };
             }
-            tileUrl += `/${this.demSource.sharedDemProtocolUrl}`;
 
-            baseStyle.sources[sourceName] = {
+            // Add slope terrain layer after the park layer
+            const baseIndex = baseStyle.layers.findIndex(
+              (layer) => layer.id === "park" || layer.id === "satellite",
+            );
+            const insertIndex =
+              baseIndex >= 0 ? baseIndex + 1 : baseStyle.layers.length;
+            baseStyle.layers.splice(insertIndex, 0, {
+              id: "slope-terrain-overlay",
               type: "raster",
-              tiles: [tileUrl],
-              tileSize: 512,
-              minzoom: 5,
-              maxzoom: 16,
-            };
+              source: sourceName,
+              paint: {
+                "raster-opacity": 0.3,
+              },
+            });
           }
-
-          // Add slope terrain layer after the park layer
-          const baseIndex = baseStyle.layers.findIndex(
-            (layer) => layer.id === "park" || layer.id === "satellite",
-          );
-          const insertIndex =
-            baseIndex >= 0 ? baseIndex + 1 : baseStyle.layers.length;
-          baseStyle.layers.splice(insertIndex, 0, {
-            id: "slope-terrain-overlay",
-            type: "raster",
-            source: sourceName,
-            paint: {
-              "raster-opacity": 0.3,
-            },
-          });
         }
 
         // Add track layers
@@ -793,16 +792,28 @@ export class Map {
     this.updateVisibleSkiAreasCountUnthrottled,
   );
 
+  private ensureSlopeRenderer = (): SlopeTerrainRenderer => {
+    if (!this.slopeRenderer) {
+      this.slopeRenderer = new SlopeTerrainRenderer(this.demSource);
+      this.slopeRenderer.sunExposureDate = this.sunExposureDate;
+    }
+    return this.slopeRenderer;
+  };
+
   setSlopeOverlay = (overlay: MapStyleOverlay | null) => {
     this.waitForMapLoaded(() => {
       if (overlay === this.currentSlopeOverlay) {
         return; // No change needed
       }
 
-      // Check if WebGL 2 is supported when enabling slope overlay
-      if (isSlopeOverlay(overlay) && !this.slopeRenderer?.checkSupport()) {
-        console.error("Slope terrain rendering requires WebGL 2 support");
-        return;
+      // Lazily initialize slope renderer and check WebGL 2 support when enabling slope overlay
+      if (isSlopeOverlay(overlay)) {
+        const slopeRenderer = this.ensureSlopeRenderer();
+        if (!slopeRenderer.checkSupport()) {
+          console.error("Slope terrain rendering requires WebGL 2 support");
+          return;
+        }
+        slopeRenderer.registerSlopeProtocol();
       }
 
       this.currentSlopeOverlay = overlay;
@@ -823,6 +834,7 @@ export class Map {
   };
 
   setSunExposureDate = (date: Date) => {
+    this.sunExposureDate = date;
     if (this.slopeRenderer) {
       this.slopeRenderer.sunExposureDate = date;
       // If sun exposure overlay is active, refresh the style
