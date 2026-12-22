@@ -610,6 +610,7 @@ export class Map {
           isSlopeOverlay(this.currentSlopeOverlay) &&
           this.slopeRenderer?.checkSupport()
         ) {
+          this.slopeRenderer.registerSlopeProtocol();
           // Add slope terrain source with style parameter
           const sourceName = `slope-terrain-${this.currentSlopeOverlay}`;
           if (!baseStyle.sources[sourceName]) {
@@ -617,7 +618,7 @@ export class Map {
             let tileUrl = `slope-terrain://${this.currentSlopeOverlay}`;
             if (
               this.currentSlopeOverlay === MapStyleOverlay.SunExposure &&
-              this.slopeRenderer?.sunExposureDate
+              this.slopeRenderer.sunExposureDate
             ) {
               const date = this.slopeRenderer.sunExposureDate;
               const dayOfYear =
@@ -815,7 +816,6 @@ export class Map {
         .then(({ SlopeTerrainRenderer }) => {
           const renderer = new SlopeTerrainRenderer(this.demSource);
           renderer.sunExposureDate = this.sunExposureDate;
-          renderer.registerSlopeProtocol();
           this.slopeRenderer = renderer;
           return renderer;
         })
@@ -847,6 +847,7 @@ export class Map {
               return;
             }
 
+            renderer.registerSlopeProtocol();
             this.currentSlopeOverlay = overlay;
 
             // Refresh the style to add the slope terrain layer
