@@ -1,3 +1,4 @@
+import { Button, Typography } from "@mui/material";
 import turfDistance from "@turf/distance";
 import turfLineSliceAlong from "@turf/line-slice-along";
 import turfNearestPointOnLine from "@turf/nearest-point-on-line";
@@ -16,6 +17,7 @@ import * as maplibregl from "maplibre-gl";
 import memoize from "memoize-one";
 import {
   ElevationData,
+  getElevationData,
   getEstimatedRunDifficulty,
   getRunColor,
   getSlopeGradingScale,
@@ -25,6 +27,7 @@ import {
 } from "openskidata-format";
 import * as React from "react";
 import { Line } from "react-chartjs-2";
+import { formattedSlope } from "./utils/formattedSlope";
 import * as UnitHelpers from "./utils/UnitHelpers";
 
 Chart.register(LinearScale);
@@ -52,6 +55,7 @@ interface OverlayData {
 interface HeightProfileState {
   chartHighlightPosition: maplibregl.LngLat | null;
   overlayData: OverlayData | null;
+  selection: [] | [number] | [number, number];
 }
 
 interface ElevationDifficultyAndDistance {
@@ -81,31 +85,31 @@ export class HeightProfile extends React.Component<
     },
   );
 
-  // Memoized function to calculate elevation and distance data points,
-  // resampled at the elevation profile resolution so no segment is shorter
-  // than the resolution (avoids noisy steepness on short segments).
+  // Keep the original samples so section statistics match the full run.
+  geometryPoints = memoize((profileGeometry: GeoJSON.LineString) => {
+    return profileGeometry.coordinates.reduce(
+      (result, coord, index, coords) => {
+        if (index === 0) {
+          result.push({ x: 0, y: coord[2] });
+        } else {
+          const prevCoord = coords[index - 1];
+          const from = [prevCoord[0], prevCoord[1]];
+          const to = [coord[0], coord[1]];
+          const segmentDistance = turfDistance(from, to, {
+            units: "meters",
+          });
+          const totalDistance = result[index - 1].x + segmentDistance;
+          result.push({ x: totalDistance, y: coord[2] });
+        }
+        return result;
+      },
+      [] as { x: number; y: number }[],
+    );
+  });
+
   calculateRawElevationsAndDistance = memoize(
     (profileGeometry: GeoJSON.LineString, resolution: number) => {
-      // First compute distances at each geometry coordinate
-      const geometryPoints = profileGeometry.coordinates.reduce(
-        (result, coord, index, coords) => {
-          if (index === 0) {
-            result.push({ x: 0, y: coord[2] });
-          } else {
-            const prevCoord = coords[index - 1];
-            const from = [prevCoord[0], prevCoord[1]];
-            const to = [coord[0], coord[1]];
-            const segmentDistance = turfDistance(from, to, {
-              units: "meters",
-            });
-            const totalDistance = result[index - 1].x + segmentDistance;
-            result.push({ x: totalDistance, y: coord[2] });
-          }
-          return result;
-        },
-        [] as { x: number; y: number }[],
-      );
-
+      const geometryPoints = this.geometryPoints(profileGeometry);
       if (geometryPoints.length === 0) return [];
 
       // Resample at the resolution interval
@@ -164,6 +168,7 @@ export class HeightProfile extends React.Component<
 
     this.state = {
       chartHighlightPosition: null,
+      selection: [],
       overlayData: null,
     };
   }
@@ -284,6 +289,43 @@ export class HeightProfile extends React.Component<
     });
   }
 
+  sectionData = memoize(
+    (
+      profile: GeoJSON.LineString,
+      selection: HeightProfileState["selection"],
+    ) => {
+      if (selection.length !== 2) return null;
+      return getElevationData({
+        type: "LineString",
+        coordinates: profile.coordinates.slice(selection[0], selection[1] + 1),
+      });
+    },
+  );
+
+  selectPoint(position: number) {
+    const points = this.geometryPoints(
+      this.props.elevationData.profileGeometry,
+    );
+    const index = points.reduce(
+      (best, point, i) =>
+        Math.abs(point.x - position) < Math.abs(points[best].x - position)
+          ? i
+          : best,
+      0,
+    );
+    const { selection } = this.state;
+    if (selection.length !== 1) {
+      this.setState({ selection: [index] });
+    } else if (index !== selection[0]) {
+      this.setState({
+        selection: [
+          Math.min(selection[0], index),
+          Math.max(selection[0], index),
+        ],
+      });
+    }
+  }
+
   // Marker management
   clearMarker = () => {
     if (this.marker !== null) {
@@ -401,7 +443,31 @@ export class HeightProfile extends React.Component<
       ],
     };
 
+    const { selection } = this.state;
+    const section = this.sectionData(elevationData.profileGeometry, selection);
     const plugins: Plugin[] = [
+      {
+        id: "runSection",
+        afterDatasetsDraw({ ctx, chartArea, scales }) {
+          const selected = that.state.selection;
+          if (!selected.length) return;
+          const points = that.geometryPoints(
+            that.props.elevationData.profileGeometry,
+          );
+          const pixels = selected.map((index) =>
+            scales.x.getPixelForValue(points[index].x),
+          );
+          const { top, height } = chartArea;
+          ctx.save();
+          if (pixels.length === 2) {
+            ctx.fillStyle = "rgba(25, 118, 210, 0.15)";
+            ctx.fillRect(pixels[0], top, pixels[1] - pixels[0], height);
+          }
+          ctx.fillStyle = "#1565c0";
+          for (const x of pixels) ctx.fillRect(x - 1, top, 2, height);
+          ctx.restore();
+        },
+      },
       {
         id: "customPointStyle",
         afterDraw: function (chart) {
@@ -587,6 +653,11 @@ export class HeightProfile extends React.Component<
                 },
               },
             },
+            onClick: (event, _, chart) => {
+              if (event.x === null || distance <= 0) return;
+              const position = chart.scales.x.getValueForPixel(event.x);
+              if (position !== undefined) this.selectPoint(position);
+            },
             onHover: function (event, _, chart): any {
               that.onHover(event, chart, distance, rawElevationsAndDistance);
             },
@@ -618,6 +689,66 @@ export class HeightProfile extends React.Component<
               {Math.round(overlayData.slopePercent)}%)
             </div>
           </div>
+        )}
+        {distance > 0 && (
+          <Typography variant="body2" component="div" aria-live="polite">
+            {section ? (
+              <>
+                <strong>Selected section</strong>
+                <div className="distance-and-elevation-info">
+                  <span>
+                    Distance:{" "}
+                    {UnitHelpers.distanceText({
+                      distanceInMeters: section.inclinedLengthInMeters,
+                      unitSystem,
+                      withSpace: true,
+                    })}
+                  </span>
+                  <span>
+                    Descent:{" "}
+                    {UnitHelpers.heightText(
+                      section.descentInMeters,
+                      unitSystem,
+                      true,
+                    )}
+                  </span>
+                  {section.ascentInMeters > 1 && (
+                    <span>
+                      Ascent:{" "}
+                      {UnitHelpers.heightText(
+                        section.ascentInMeters,
+                        unitSystem,
+                        true,
+                      )}
+                    </span>
+                  )}
+                  {section.averagePitchInPercent !== null && (
+                    <span>
+                      Average slope:{" "}
+                      {formattedSlope(section.averagePitchInPercent)}
+                    </span>
+                  )}
+                  {section.maxPitchInPercent !== null && (
+                    <span>
+                      Max slope: {formattedSlope(section.maxPitchInPercent)}
+                    </span>
+                  )}
+                </div>
+              </>
+            ) : selection.length ? (
+              "Select the other endpoint."
+            ) : (
+              "Select two points on the profile to measure a section."
+            )}
+            {selection.length > 0 && (
+              <Button
+                size="small"
+                onClick={() => this.setState({ selection: [] })}
+              >
+                Clear
+              </Button>
+            )}
+          </Typography>
         )}
       </div>
     );

@@ -197,6 +197,7 @@ export const SkiRunInfo: React.FunctionComponent<Props> = (props) => {
       {elevationData !== null && (
         <React.Suspense fallback={null}>
           <HeightProfile
+            key={properties.id}
             feature={feature as GeoJSON.Feature<LineString, RunProperties>}
             elevationData={elevationData}
             map={props.map}
