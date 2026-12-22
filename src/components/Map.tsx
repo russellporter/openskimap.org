@@ -607,9 +607,9 @@ export class Map {
 
         // Add slope terrain overlay if enabled
         if (isSlopeOverlay(this.currentSlopeOverlay)) {
-          const slopeRenderer = this.ensureSlopeRenderer();
-          if (slopeRenderer.checkSupport()) {
-            slopeRenderer.registerSlopeProtocol();
+          // The overlay is only set once its renderer has loaded
+          const slopeRenderer = this.slopeRenderer;
+          if (slopeRenderer?.checkSupport()) {
             // Add slope terrain source with style parameter
             const sourceName = `slope-terrain-${this.currentSlopeOverlay}`;
             if (!baseStyle.sources[sourceName]) {
