@@ -2,6 +2,7 @@ import * as maplibregl from "maplibre-gl";
 import * as React from "react";
 import {
   byteAt,
+  ensureValueCacheBudget,
   Manifest,
   Station,
   LayerClass,
@@ -69,6 +70,170 @@ const CHART_SPECS: ChartSpec[] = [
 const CHART_W = 264;
 const CHART_H = 40;
 const CHART_PAD_X = 3;
+export const CHART_TILE_CONCURRENCY = 12;
+
+export interface ChartTileTask {
+  layer: string;
+  frameIndex: number;
+}
+
+export function buildChartTileTasks(
+  manifest: Manifest,
+  activeFrameIndex: number,
+): {
+  tasks: ChartTileTask[];
+  neededLayers: string[];
+  chartRequiredLayers: Map<string, string[]>;
+} {
+  const frames = manifest.frames;
+  const chartRequiredLayers = new Map<string, string[]>();
+  const neededLayers: string[] = [];
+  const seenLayers = new Set<string>();
+
+  for (const chart of CHART_SPECS) {
+    const required = chart.layers.filter((k) =>
+      Boolean(getLayerSpec(manifest, k)),
+    );
+    if (required.length === 0) continue;
+    chartRequiredLayers.set(chart.id, required);
+    for (const k of required) {
+      if (!seenLayers.has(k)) {
+        seenLayers.add(k);
+        neededLayers.push(k);
+      }
+    }
+  }
+
+  const tasks: ChartTileTask[] = [];
+  if (frames.length === 0 || neededLayers.length === 0) {
+    return { tasks, neededLayers, chartRequiredLayers };
+  }
+
+  const clampedActive = Math.min(
+    Math.max(activeFrameIndex, 0),
+    frames.length - 1,
+  );
+
+  // Schedule active frame first across layers in priority order (depth_cm, hn24_cm, then wind/gust/freezing).
+  const activeFrame = frames[clampedActive];
+  for (const layer of neededLayers) {
+    if (!activeFrame.missing?.includes(layer)) {
+      tasks.push({ layer, frameIndex: clampedActive });
+    }
+  }
+
+  // Schedule remaining frames per layer in priority order so primary charts complete and render first.
+  for (const layer of neededLayers) {
+    for (let i = 0; i < frames.length; i++) {
+      if (i === clampedActive) continue;
+      if (!frames[i].missing?.includes(layer)) {
+        tasks.push({ layer, frameIndex: i });
+      }
+    }
+  }
+
+  return { tasks, neededLayers, chartRequiredLayers };
+}
+
+export interface LoadChartSeriesPoolOptions {
+  run: string;
+  manifest: Manifest;
+  lng: number;
+  lat: number;
+  activeFrameIndex: number;
+  concurrency?: number;
+  fetchByte?: typeof byteAt;
+  isCancelled: () => boolean;
+  onChartReady: (
+    chartId: string,
+    series: Record<string, Array<number | null>>,
+  ) => void;
+}
+
+export async function loadChartSeriesPool({
+  run,
+  manifest,
+  lng,
+  lat,
+  activeFrameIndex,
+  concurrency = CHART_TILE_CONCURRENCY,
+  fetchByte = byteAt,
+  isCancelled,
+  onChartReady,
+}: LoadChartSeriesPoolOptions): Promise<void> {
+  const frames = manifest.frames;
+  const { tasks, neededLayers, chartRequiredLayers } = buildChartTileTasks(
+    manifest,
+    activeFrameIndex,
+  );
+  if (neededLayers.length === 0) return;
+
+  ensureValueCacheBudget(manifest, neededLayers.length);
+
+  const seriesByLayer = new Map<string, Array<number | null>>();
+  const remainingByLayer = new Map<string, number>();
+  for (const layer of neededLayers) {
+    seriesByLayer.set(
+      layer,
+      new Array<number | null>(frames.length).fill(null),
+    );
+    remainingByLayer.set(layer, 0);
+  }
+  for (const task of tasks) {
+    remainingByLayer.set(
+      task.layer,
+      (remainingByLayer.get(task.layer) ?? 0) + 1,
+    );
+  }
+
+  const emittedCharts = new Set<string>();
+  const flushReadyCharts = () => {
+    if (isCancelled()) return;
+    for (const [chartId, required] of chartRequiredLayers) {
+      if (emittedCharts.has(chartId)) continue;
+      if (required.every((k) => (remainingByLayer.get(k) ?? 0) === 0)) {
+        emittedCharts.add(chartId);
+        const readySeries: Record<string, Array<number | null>> = {};
+        for (const k of required) {
+          readySeries[k] = seriesByLayer.get(k) ?? [];
+        }
+        onChartReady(chartId, readySeries);
+      }
+    }
+  };
+
+  // Emit any chart whose frames are all marked missing right away.
+  flushReadyCharts();
+  if (tasks.length === 0 || isCancelled()) return;
+
+  let cursor = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), tasks.length);
+
+  const worker = async () => {
+    while (!isCancelled() && cursor < tasks.length) {
+      const task = tasks[cursor++];
+      const frame = frames[task.frameIndex];
+      let b: number | null = null;
+      try {
+        b = await fetchByte(run, manifest, frame.key, task.layer, lng, lat);
+      } catch {
+        b = null;
+      }
+      if (isCancelled()) return;
+      const values = seriesByLayer.get(task.layer);
+      if (values) {
+        values[task.frameIndex] = b ? valueOf(manifest, task.layer, b) : null;
+      }
+      const nextRemaining = (remainingByLayer.get(task.layer) ?? 1) - 1;
+      remainingByLayer.set(task.layer, nextRemaining);
+      if (nextRemaining === 0) {
+        flushReadyCharts();
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+}
 
 function getNowFrame(manifest: Manifest): number {
   const maxIdx = Math.max(manifest.frames.length - 1, 0);
@@ -226,6 +391,8 @@ export function WeatherInspector({
     Math.max(frame, 0),
     Math.max(frames.length - 1, 0),
   );
+  const safeFrameRef = React.useRef(safeFrame);
+  safeFrameRef.current = safeFrame;
   const currentFrame = frames[safeFrame];
 
   // Keep latest callbacks in refs to avoid re-binding map listeners on prop identity changes.
@@ -436,44 +603,31 @@ export function WeatherInspector({
     layer,
   ]);
 
-  // Load over-time series across all frames when expanded
+  // Load over-time series across all frames using a bounded concurrent pool when expanded
   React.useEffect(() => {
-    if (!chartsOpen || !selection) return;
+    if (!chartsOpen || !selection) {
+      setChartLoading(false);
+      return;
+    }
     let cancelled = false;
     setChartLoading(true);
+    setChartSeries({});
 
-    const neededLayers = Array.from(
-      new Set(CHART_SPECS.flatMap((c) => c.layers)),
-    ).filter((k) => Boolean(getLayerSpec(manifest, k)));
-
-    Promise.all(
-      neededLayers.map(async (k): Promise<[string, Array<number | null>]> => {
-        // One request in flight per series. Stop scheduling when a pin closes.
-        const values: Array<number | null> = [];
-        for (const f of frames) {
-          if (cancelled) break;
-          const b = f.missing?.includes(k)
-            ? null
-            : await byteAt(
-                run,
-                manifest,
-                f.key,
-                k,
-                selection.lng,
-                selection.lat,
-              );
-          values.push(b ? valueOf(manifest, k, b) : null);
-        }
-        return [k, values];
-      }),
-    ).then((entries) => {
-      if (cancelled) return;
-      const next: Record<string, Array<number | null>> = {};
-      for (const [k, vals] of entries) {
-        next[k] = vals;
+    loadChartSeriesPool({
+      run,
+      manifest,
+      lng: selection.lng,
+      lat: selection.lat,
+      activeFrameIndex: safeFrameRef.current,
+      isCancelled: () => cancelled,
+      onChartReady: (_chartId, readySeries) => {
+        if (cancelled) return;
+        setChartSeries((prev) => ({ ...prev, ...readySeries }));
+      },
+    }).then(() => {
+      if (!cancelled) {
+        setChartLoading(false);
       }
-      setChartSeries(next);
-      setChartLoading(false);
     });
 
     return () => {
@@ -775,263 +929,273 @@ export function WeatherInspector({
 
                 {chartsOpen && (
                   <div className="weather-inspector-charts">
-                    {chartLoading ? (
-                      <div className="weather-inspector-chart-loading">
-                        Loading {frames.length} time steps…
-                      </div>
-                    ) : (
-                      <>
-                        {availableCharts.map((chart) => {
-                          const primaryKey = chart.layers[0];
-                          const secondaryKey = chart.layers[1];
-                          const spec = getLayerSpec(manifest, primaryKey);
-                          if (!spec) return null;
+                    {availableCharts.map((chart) => {
+                      const primaryKey = chart.layers[0];
+                      const secondaryKey = chart.layers[1];
+                      const spec = getLayerSpec(manifest, primaryKey);
+                      if (!spec) return null;
 
-                          const primaryVals = chartSeries[primaryKey] ?? [];
-                          const secondaryVals = secondaryKey
-                            ? (chartSeries[secondaryKey] ?? [])
-                            : [];
-                          const extraMeasured =
-                            chart.id === "depth" ? stationMeasuredSeries : null;
+                      const requiredLayers = chart.layers.filter((k) =>
+                        Boolean(getLayerSpec(manifest, k)),
+                      );
+                      const isChartReady = requiredLayers.every((k) =>
+                        Object.prototype.hasOwnProperty.call(chartSeries, k),
+                      );
 
-                          const allNums = [
-                            ...primaryVals,
-                            ...secondaryVals,
-                            ...(extraMeasured ?? []),
-                          ].filter((v): v is number => v != null);
-
-                          if (allNums.length === 0) {
-                            return (
-                              <div
-                                key={chart.id}
-                                className="weather-inspector-chart"
-                              >
-                                <div className="weather-inspector-chart-head">
-                                  <span>{chart.title}</span>
-                                  <b>–</b>
-                                </div>
-                              </div>
-                            );
-                          }
-
-                          const minFloor =
-                            spec.unit === "cm"
-                              ? 10
-                              : spec.unit === "km/h"
-                                ? 20
-                                : 1;
-                          const hi = Math.max(...allNums, minFloor);
-                          const lo = Math.min(0, ...allNums);
-                          const span = hi - lo || 1;
-                          const yOf = (v: number) =>
-                            CHART_H - 3 - ((v - lo) / span) * (CHART_H - 6);
-
-                          const buildPath = (vals: Array<number | null>) => {
-                            let d = "";
-                            let pen = false;
-                            vals.forEach((v, i) => {
-                              if (v == null) {
-                                pen = false;
-                                return;
-                              }
-                              const x = chartX(i, frames.length).toFixed(1);
-                              const y = yOf(v).toFixed(1);
-                              d += `${pen ? "L" : "M"}${x},${y}`;
-                              pen = true;
-                            });
-                            return d;
-                          };
-
-                          const unit = spec.unit ?? "";
-                          const fmtNum = (v: number) =>
-                            `${Math.round(v)}${unit ? ` ${unit}` : ""}`;
-
-                          const curVal = primaryVals[safeFrame];
-                          const nowX = chartX(nowIdx, frames.length);
-                          const olX =
-                            outlookIdx > 0
-                              ? chartX(outlookIdx - 1, frames.length)
-                              : null;
-
-                          return (
-                            <div
-                              key={chart.id}
-                              className="weather-inspector-chart"
-                            >
-                              <div className="weather-inspector-chart-head">
-                                <span>{chart.title}</span>
-                                <b>
-                                  {curVal != null ? `${fmtNum(curVal)} · ` : ""}
-                                  {fmtNum(Math.min(...allNums))}–
-                                  {fmtNum(Math.max(...allNums))}
-                                </b>
-                              </div>
-                              <svg
-                                className="weather-inspector-chart-svg"
-                                viewBox={`0 0 ${CHART_W} ${CHART_H}`}
-                                role="img"
-                                aria-label={`${chart.title} over time, click or drag to change time`}
-                                onPointerDown={handleChartPointerDown}
-                                onPointerMove={handleChartPointerMove}
-                              >
-                                {nowIdx < frames.length - 1 && (
-                                  <rect
-                                    x={nowX}
-                                    y={0}
-                                    width={Math.max(
-                                      0,
-                                      CHART_W - CHART_PAD_X - nowX,
-                                    )}
-                                    height={CHART_H}
-                                    fill="var(--wi-fc-soft)"
-                                    opacity={0.75}
-                                  />
-                                )}
-                                {olX != null && (
-                                  <rect
-                                    x={olX}
-                                    y={0}
-                                    width={Math.max(
-                                      0,
-                                      CHART_W - CHART_PAD_X - olX,
-                                    )}
-                                    height={CHART_H}
-                                    fill="var(--wi-ol-soft)"
-                                  />
-                                )}
-                                <line
-                                  x1={0}
-                                  x2={CHART_W}
-                                  y1={CHART_H - 0.5}
-                                  y2={CHART_H - 0.5}
-                                  stroke="var(--wi-line)"
-                                />
-
-                                {chart.kind === "bars" ? (
-                                  primaryVals.map((v, i) => {
-                                    if (!v) return null;
-                                    const x = chartX(i, frames.length) - 1.75;
-                                    const y = yOf(v);
-                                    const h = Math.max(1, yOf(lo) - y);
-                                    return (
-                                      <rect
-                                        key={i}
-                                        x={x}
-                                        y={y}
-                                        width={3.5}
-                                        height={h}
-                                        rx={1}
-                                        fill="var(--wi-accent)"
-                                      />
-                                    );
-                                  })
-                                ) : (
-                                  <>
-                                    {(() => {
-                                      const d = buildPath(primaryVals);
-                                      return d ? (
-                                        <path
-                                          d={d}
-                                          fill="none"
-                                          stroke="var(--wi-accent)"
-                                          strokeWidth={1.7}
-                                          strokeLinejoin="round"
-                                          strokeLinecap="round"
-                                        />
-                                      ) : null;
-                                    })()}
-                                    {secondaryKey &&
-                                      (() => {
-                                        const d = buildPath(secondaryVals);
-                                        return d ? (
-                                          <path
-                                            d={d}
-                                            fill="none"
-                                            stroke="var(--wi-accent)"
-                                            strokeWidth={1.4}
-                                            strokeDasharray="3 2"
-                                            opacity={0.7}
-                                          />
-                                        ) : null;
-                                      })()}
-                                    {extraMeasured &&
-                                      (() => {
-                                        const d = buildPath(extraMeasured);
-                                        return d ? (
-                                          <path
-                                            d={d}
-                                            fill="none"
-                                            stroke="var(--wi-measured)"
-                                            strokeWidth={1.6}
-                                            strokeDasharray="2.5 2"
-                                          />
-                                        ) : null;
-                                      })()}
-                                  </>
-                                )}
-
-                                <line
-                                  x1={cursorX}
-                                  x2={cursorX}
-                                  y1={0}
-                                  y2={CHART_H}
-                                  stroke="var(--wi-ink)"
-                                  strokeWidth={1.25}
-                                />
-                                {curVal != null && (
-                                  <circle
-                                    cx={cursorX}
-                                    cy={yOf(curVal)}
-                                    r={2.8}
-                                    fill="var(--wi-ink)"
-                                    stroke="#fff"
-                                    strokeWidth={1.2}
-                                  />
-                                )}
-                              </svg>
+                      if (!isChartReady) {
+                        return (
+                          <div
+                            key={chart.id}
+                            className="weather-inspector-chart"
+                          >
+                            <div className="weather-inspector-chart-head">
+                              <span>{chart.title}</span>
+                              <b>{chartLoading ? "…" : "–"}</b>
                             </div>
-                          );
-                        })}
+                            {chartLoading && (
+                              <div className="weather-inspector-chart-loading">
+                                Loading {frames.length} time steps…
+                              </div>
+                            )}
+                          </div>
+                        );
+                      }
 
-                        <div className="weather-inspector-chart-axis">
-                          <span>
-                            {formatTime(frames[0].time, manifest, {
+                      const primaryVals = chartSeries[primaryKey] ?? [];
+                      const secondaryVals = secondaryKey
+                        ? (chartSeries[secondaryKey] ?? [])
+                        : [];
+                      const extraMeasured =
+                        chart.id === "depth" ? stationMeasuredSeries : null;
+
+                      const allNums = [
+                        ...primaryVals,
+                        ...secondaryVals,
+                        ...(extraMeasured ?? []),
+                      ].filter((v): v is number => v != null);
+
+                      if (allNums.length === 0) {
+                        return (
+                          <div
+                            key={chart.id}
+                            className="weather-inspector-chart"
+                          >
+                            <div className="weather-inspector-chart-head">
+                              <span>{chart.title}</span>
+                              <b>–</b>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      const minFloor =
+                        spec.unit === "cm" ? 10 : spec.unit === "km/h" ? 20 : 1;
+                      const hi = Math.max(...allNums, minFloor);
+                      const lo = Math.min(0, ...allNums);
+                      const span = hi - lo || 1;
+                      const yOf = (v: number) =>
+                        CHART_H - 3 - ((v - lo) / span) * (CHART_H - 6);
+
+                      const buildPath = (vals: Array<number | null>) => {
+                        let d = "";
+                        let pen = false;
+                        vals.forEach((v, i) => {
+                          if (v == null) {
+                            pen = false;
+                            return;
+                          }
+                          const x = chartX(i, frames.length).toFixed(1);
+                          const y = yOf(v).toFixed(1);
+                          d += `${pen ? "L" : "M"}${x},${y}`;
+                          pen = true;
+                        });
+                        return d;
+                      };
+
+                      const unit = spec.unit ?? "";
+                      const fmtNum = (v: number) =>
+                        `${Math.round(v)}${unit ? ` ${unit}` : ""}`;
+
+                      const curVal = primaryVals[safeFrame];
+                      const nowX = chartX(nowIdx, frames.length);
+                      const olX =
+                        outlookIdx > 0
+                          ? chartX(outlookIdx - 1, frames.length)
+                          : null;
+
+                      return (
+                        <div key={chart.id} className="weather-inspector-chart">
+                          <div className="weather-inspector-chart-head">
+                            <span>{chart.title}</span>
+                            <b>
+                              {curVal != null ? `${fmtNum(curVal)} · ` : ""}
+                              {fmtNum(Math.min(...allNums))}–
+                              {fmtNum(Math.max(...allNums))}
+                            </b>
+                          </div>
+                          <svg
+                            className="weather-inspector-chart-svg"
+                            viewBox={`0 0 ${CHART_W} ${CHART_H}`}
+                            role="img"
+                            aria-label={`${chart.title} over time, click or drag to change time`}
+                            onPointerDown={handleChartPointerDown}
+                            onPointerMove={handleChartPointerMove}
+                          >
+                            {nowIdx < frames.length - 1 && (
+                              <rect
+                                x={nowX}
+                                y={0}
+                                width={Math.max(
+                                  0,
+                                  CHART_W - CHART_PAD_X - nowX,
+                                )}
+                                height={CHART_H}
+                                fill="var(--wi-fc-soft)"
+                                opacity={0.75}
+                              />
+                            )}
+                            {olX != null && (
+                              <rect
+                                x={olX}
+                                y={0}
+                                width={Math.max(0, CHART_W - CHART_PAD_X - olX)}
+                                height={CHART_H}
+                                fill="var(--wi-ol-soft)"
+                              />
+                            )}
+                            <line
+                              x1={0}
+                              x2={CHART_W}
+                              y1={CHART_H - 0.5}
+                              y2={CHART_H - 0.5}
+                              stroke="var(--wi-line)"
+                            />
+
+                            {chart.kind === "bars" ? (
+                              primaryVals.map((v, i) => {
+                                if (!v) return null;
+                                const x = chartX(i, frames.length) - 1.75;
+                                const y = yOf(v);
+                                const h = Math.max(1, yOf(lo) - y);
+                                return (
+                                  <rect
+                                    key={i}
+                                    x={x}
+                                    y={y}
+                                    width={3.5}
+                                    height={h}
+                                    rx={1}
+                                    fill="var(--wi-accent)"
+                                  />
+                                );
+                              })
+                            ) : (
+                              <>
+                                {(() => {
+                                  const d = buildPath(primaryVals);
+                                  return d ? (
+                                    <path
+                                      d={d}
+                                      fill="none"
+                                      stroke="var(--wi-accent)"
+                                      strokeWidth={1.7}
+                                      strokeLinejoin="round"
+                                      strokeLinecap="round"
+                                    />
+                                  ) : null;
+                                })()}
+                                {secondaryKey &&
+                                  (() => {
+                                    const d = buildPath(secondaryVals);
+                                    return d ? (
+                                      <path
+                                        d={d}
+                                        fill="none"
+                                        stroke="var(--wi-accent)"
+                                        strokeWidth={1.4}
+                                        strokeDasharray="3 2"
+                                        opacity={0.7}
+                                      />
+                                    ) : null;
+                                  })()}
+                                {extraMeasured &&
+                                  (() => {
+                                    const d = buildPath(extraMeasured);
+                                    return d ? (
+                                      <path
+                                        d={d}
+                                        fill="none"
+                                        stroke="var(--wi-measured)"
+                                        strokeWidth={1.6}
+                                        strokeDasharray="2.5 2"
+                                      />
+                                    ) : null;
+                                  })()}
+                              </>
+                            )}
+
+                            <line
+                              x1={cursorX}
+                              x2={cursorX}
+                              y1={0}
+                              y2={CHART_H}
+                              stroke="var(--wi-ink)"
+                              strokeWidth={1.25}
+                            />
+                            {curVal != null && (
+                              <circle
+                                cx={cursorX}
+                                cy={yOf(curVal)}
+                                r={2.8}
+                                fill="var(--wi-ink)"
+                                stroke="#fff"
+                                strokeWidth={1.2}
+                              />
+                            )}
+                          </svg>
+                        </div>
+                      );
+                    })}
+
+                    {Object.keys(chartSeries).length > 0 && (
+                      <div className="weather-inspector-chart-axis">
+                        <span>
+                          {formatTime(frames[0].time, manifest, {
+                            weekday: "short",
+                            day: "numeric",
+                          })}
+                        </span>
+                        <span className="weather-inspector-chart-legend">
+                          {nowIdx < frames.length - 1 && (
+                            <span>
+                              <i
+                                className="weather-inspector-chart-legend-dot"
+                                style={{ background: "var(--wi-fc-soft)" }}
+                              />
+                              forecast
+                            </span>
+                          )}
+                          {stationMeasuredSeries && (
+                            <span>
+                              <i
+                                className="weather-inspector-chart-legend-dot"
+                                style={{ background: "var(--wi-measured)" }}
+                              />
+                              measured
+                            </span>
+                          )}
+                        </span>
+                        <span>
+                          {formatTime(
+                            frames[frames.length - 1].time,
+                            manifest,
+                            {
                               weekday: "short",
                               day: "numeric",
-                            })}
-                          </span>
-                          <span className="weather-inspector-chart-legend">
-                            {nowIdx < frames.length - 1 && (
-                              <span>
-                                <i
-                                  className="weather-inspector-chart-legend-dot"
-                                  style={{ background: "var(--wi-fc-soft)" }}
-                                />
-                                forecast
-                              </span>
-                            )}
-                            {stationMeasuredSeries && (
-                              <span>
-                                <i
-                                  className="weather-inspector-chart-legend-dot"
-                                  style={{ background: "var(--wi-measured)" }}
-                                />
-                                measured
-                              </span>
-                            )}
-                          </span>
-                          <span>
-                            {formatTime(
-                              frames[frames.length - 1].time,
-                              manifest,
-                              {
-                                weekday: "short",
-                                day: "numeric",
-                              },
-                            )}
-                          </span>
-                        </div>
-                      </>
+                            },
+                          )}
+                        </span>
+                      </div>
                     )}
                   </div>
                 )}
