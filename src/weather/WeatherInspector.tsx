@@ -1,13 +1,7 @@
 import * as maplibregl from "maplibre-gl";
 import * as React from "react";
-import {
-  byteAt,
-  Manifest,
-  Station,
-  LayerClass,
-  LayerSpec,
-  valueOf,
-} from "./data";
+import { byteAt, Manifest, Station, valueOf } from "./data";
+import { describeByte, getLayerSpec, swatchColorForByte } from "./format";
 import "./WeatherInspector.css";
 
 export interface WeatherInspectorSelection {
@@ -27,14 +21,6 @@ export interface WeatherInspectorProps {
   selection: WeatherInspectorSelection | null;
   onClose: () => void;
   onFrame: (index: number) => void;
-  onHover: (byte: number | null) => void;
-}
-
-interface TooltipState {
-  x: number;
-  y: number;
-  text: string;
-  swatch: string | null;
 }
 
 interface ChartSpec {
@@ -124,69 +110,6 @@ function getFrameBadge(
   return { kind: "past", text: `${h < 0 ? "−" : "+"}${formatSpan(h)}` };
 }
 
-function getLayerSpec(
-  manifest: Manifest,
-  layerKey: string,
-): LayerSpec | undefined {
-  return manifest.layers[layerKey];
-}
-
-function getLayerClasses(
-  manifest: Manifest,
-  spec: LayerSpec | undefined,
-): Record<string, LayerClass> {
-  return spec?.classes ?? manifest.classes ?? {};
-}
-
-function isTransparentHex(colour: string): boolean {
-  return /^#[0-9a-f]{6}00$/i.test(colour) || colour === "transparent";
-}
-
-function swatchColorForByte(
-  manifest: Manifest,
-  layerKey: string,
-  byte: number | null,
-): string | null {
-  if (byte == null || byte === 0) return null;
-  const spec = getLayerSpec(manifest, layerKey);
-  if (!spec) return null;
-  if (spec.kind === "classes") {
-    const cls = getLayerClasses(manifest, spec)[String(byte)];
-    if (!cls || isTransparentHex(cls.colour)) return null;
-    return cls.colour;
-  }
-  if (spec.top && byte === 255) {
-    return spec.top.colour;
-  }
-  return null;
-}
-
-function describeByte(
-  manifest: Manifest,
-  layerKey: string,
-  byte: number | null,
-): string {
-  const spec = getLayerSpec(manifest, layerKey);
-  if (!spec) return "–";
-  if (byte == null || byte === 0) {
-    return spec.only_snow ? "No snow" : "–";
-  }
-  if (spec.kind === "classes") {
-    const cls = getLayerClasses(manifest, spec)[String(byte)];
-    return cls ? cls.name : "–";
-  }
-  if (spec.top && byte === 255) {
-    return spec.top.name;
-  }
-  const val = valueOf(manifest, layerKey, byte);
-  if (!Number.isFinite(val)) return "–";
-  const decimals = spec.unit === "°C" ? 1 : 0;
-  const formatted = val.toFixed(decimals).replace("-", "−");
-  const prefix = byte === 255 && spec.unit !== "°C" ? "≥ " : "";
-  const unit = spec.unit ? ` ${spec.unit}` : "";
-  return `${prefix}${formatted}${unit}`;
-}
-
 function formatCoords(lat: number, lng: number): string {
   return `${Math.abs(lat).toFixed(4)}° ${lat < 0 ? "S" : "N"}, ${Math.abs(
     lng,
@@ -219,7 +142,6 @@ export function WeatherInspector({
   selection,
   onClose,
   onFrame,
-  onHover,
 }: WeatherInspectorProps) {
   const frames = manifest.frames;
   const safeFrame = Math.min(
@@ -228,16 +150,9 @@ export function WeatherInspector({
   );
   const currentFrame = frames[safeFrame];
 
-  // Keep latest callbacks in refs to avoid re-binding map listeners on prop identity changes.
-  const onHoverRef = React.useRef(onHover);
-  onHoverRef.current = onHover;
+  // Keep latest callbacks in refs to avoid re-binding listeners on prop identity changes.
   const onCloseRef = React.useRef(onClose);
   onCloseRef.current = onClose;
-
-  // Hover tooltip state
-  const [tooltip, setTooltip] = React.useState<TooltipState | null>(null);
-  const tooltipRef = React.useRef<HTMLDivElement | null>(null);
-  const hoverTokenRef = React.useRef(0);
 
   const [elevation, setElevation] = React.useState<number>();
   React.useEffect(() => {
@@ -309,80 +224,6 @@ export function WeatherInspector({
       marker.remove();
     };
   }, [map, selection?.lng, selection?.lat, Boolean(selection?.station)]);
-
-  // Desktop hover tooltip + onHover callback
-  React.useEffect(() => {
-    const canHover =
-      typeof window !== "undefined" &&
-      window.matchMedia("(hover: hover) and (pointer: fine)").matches;
-    if (!canHover || !currentFrame) {
-      setTooltip(null);
-      onHoverRef.current(null);
-      return;
-    }
-
-    const clearHover = () => {
-      hoverTokenRef.current += 1;
-      setTooltip(null);
-      onHoverRef.current(null);
-    };
-
-    const handleMove = (e: maplibregl.MapMouseEvent) => {
-      if (currentFrame.missing?.includes(layer)) {
-        clearHover();
-        return;
-      }
-      const token = ++hoverTokenRef.current;
-      const clientX =
-        e.originalEvent?.clientX ??
-        map.getCanvas().getBoundingClientRect().left + e.point.x;
-      const clientY =
-        e.originalEvent?.clientY ??
-        map.getCanvas().getBoundingClientRect().top + e.point.y;
-
-      byteAt(
-        run,
-        manifest,
-        currentFrame.key,
-        layer,
-        e.lngLat.lng,
-        e.lngLat.lat,
-      ).then(
-        (byte) => {
-          if (token !== hoverTokenRef.current) return;
-          if (byte === null) {
-            setTooltip(null);
-            onHoverRef.current(null);
-            return;
-          }
-          onHoverRef.current(byte > 0 ? byte : null);
-          setTooltip({
-            x: clientX,
-            y: clientY,
-            text: describeByte(manifest, layer, byte),
-            swatch: swatchColorForByte(manifest, layer, byte),
-          });
-        },
-        () => {
-          if (token === hoverTokenRef.current) {
-            setTooltip(null);
-            onHoverRef.current(null);
-          }
-        },
-      );
-    };
-
-    map.on("mousemove", handleMove);
-    map.on("mouseout", clearHover);
-    map.on("dragstart", clearHover);
-
-    return () => {
-      map.off("mousemove", handleMove);
-      map.off("mouseout", clearHover);
-      map.off("dragstart", clearHover);
-      clearHover();
-    };
-  }, [map, run, manifest, currentFrame?.key, layer]);
 
   // Load all layer values at the selected point for the current frame
   React.useEffect(() => {
@@ -537,24 +378,6 @@ export function WeatherInspector({
     [scrubFromClientX],
   );
 
-  // Tooltip clamped screen transform
-  const tooltipStyle = React.useMemo<React.CSSProperties | undefined>(() => {
-    if (!tooltip) return undefined;
-    const estWidth = tooltipRef.current?.offsetWidth ?? 150;
-    const estHeight = tooltipRef.current?.offsetHeight ?? 30;
-    const x =
-      tooltip.x + 16 + estWidth > window.innerWidth - 8
-        ? Math.max(8, tooltip.x - 12 - estWidth)
-        : tooltip.x + 16;
-    const y =
-      tooltip.y + 18 + estHeight > window.innerHeight - 8
-        ? Math.max(8, tooltip.y - 12 - estHeight)
-        : tooltip.y + 18;
-    return {
-      transform: `translate(${Math.round(x)}px, ${Math.round(y)}px)`,
-    };
-  }, [tooltip]);
-
   const badge = currentFrame ? getFrameBadge(manifest, safeFrame) : null;
   const formattedFrameTime = currentFrame
     ? formatTime(currentFrame.time, manifest, {
@@ -571,499 +394,462 @@ export function WeatherInspector({
     Boolean(getLayerSpec(manifest, c.layers[0])),
   );
 
+  if (!selection || !currentFrame) return null;
+
   return (
-    <>
-      {selection && currentFrame && (
-        <aside
-          className="weather-inspector"
-          aria-label={
-            activeStationMatch
-              ? `Weather station ${activeStationMatch.station.name}`
-              : "Snow conditions inspector"
-          }
-        >
-          <div className="weather-inspector-header">
-            <div className="weather-inspector-heading">
-              <h3 className="weather-inspector-title">
-                {activeStationMatch
-                  ? activeStationMatch.station.name
-                  : "Model estimate"}
-              </h3>
-              <div className="weather-inspector-meta">
-                {activeStationMatch && (
-                  <span>
-                    {Math.round(activeStationMatch.station.elevation_m)} m ·
-                  </span>
-                )}
-                {elevation !== undefined && (
-                  <span>{elevation.toLocaleString()} m · </span>
-                )}
-                <span>{formattedFrameTime}</span>
-                {badge && badge.text && (
-                  <span
-                    className={`weather-inspector-badge weather-inspector-badge--${badge.kind}`}
-                  >
-                    {badge.text}
-                  </span>
-                )}
-              </div>
-            </div>
-            <button
-              type="button"
-              className="weather-inspector-close"
-              onClick={onClose}
-              aria-label="Close inspector"
-              title="Close (Esc)"
-            >
-              ×
-            </button>
-          </div>
-
-          <div className="weather-inspector-body">
+    <aside
+      className="weather-inspector"
+      aria-label={
+        activeStationMatch
+          ? `Weather station ${activeStationMatch.station.name}`
+          : "Snow conditions inspector"
+      }
+    >
+      <div className="weather-inspector-header">
+        <div className="weather-inspector-heading">
+          <h3 className="weather-inspector-title">
+            {activeStationMatch
+              ? activeStationMatch.station.name
+              : "Model estimate"}
+          </h3>
+          <div className="weather-inspector-meta">
             {activeStationMatch && (
-              <div className="weather-inspector-station">
-                <div className="weather-inspector-section-label">
-                  Station snow depth
-                </div>
-                {activeStationMatch.hasFrameData ? (
-                  (() => {
-                    const st = activeStationMatch.station;
-                    const measured = st.measured_cm;
-                    const model = st.model_cm;
-                    const diff =
-                      measured != null && model != null
-                        ? Math.round((model - measured) * 10) / 10
-                        : null;
-                    const barMax = Math.max(measured ?? 0, model ?? 0, 1);
-
-                    return (
-                      <>
-                        <div className="weather-inspector-compare-bars">
-                          <div className="weather-inspector-bar-row">
-                            <span className="weather-inspector-bar-label">
-                              Measured
-                            </span>
-                            <div className="weather-inspector-bar-track">
-                              {measured != null && (
-                                <div
-                                  className="weather-inspector-bar-fill weather-inspector-bar-fill--measured"
-                                  style={{
-                                    width: `${Math.min(
-                                      100,
-                                      (measured / barMax) * 100,
-                                    ).toFixed(1)}%`,
-                                  }}
-                                />
-                              )}
-                            </div>
-                            <span className="weather-inspector-bar-val">
-                              {formatCm(measured)}
-                            </span>
-                          </div>
-                          <div className="weather-inspector-bar-row">
-                            <span
-                              className="weather-inspector-bar-label"
-                              title={`Model cell at ${st.cell_elevation_m} m`}
-                            >
-                              Model
-                            </span>
-                            <div className="weather-inspector-bar-track">
-                              {model != null && (
-                                <div
-                                  className="weather-inspector-bar-fill weather-inspector-bar-fill--model"
-                                  style={{
-                                    width: `${Math.min(
-                                      100,
-                                      (model / barMax) * 100,
-                                    ).toFixed(1)}%`,
-                                  }}
-                                />
-                              )}
-                            </div>
-                            <span className="weather-inspector-bar-val">
-                              {formatCm(model)}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="weather-inspector-diff">
-                          <span className="weather-inspector-diff-label">
-                            {diff != null
-                              ? `Model − measured (cell ${st.cell_elevation_m} m)`
-                              : `Model cell at ${st.cell_elevation_m} m`}
-                          </span>
-                          {diff != null && (
-                            <span
-                              className={`weather-inspector-diff-value ${
-                                diff > 0
-                                  ? "weather-inspector-diff-value--pos"
-                                  : diff < 0
-                                    ? "weather-inspector-diff-value--neg"
-                                    : ""
-                              }`}
-                            >
-                              {diff > 0 ? "+" : diff < 0 ? "−" : ""}
-                              {Math.abs(diff)} cm
-                            </span>
-                          )}
-                        </div>
-                      </>
-                    );
-                  })()
-                ) : (
-                  <p className="weather-inspector-station-note">
-                    No station observation for this time step. Model conditions
-                    at this location are shown below.
-                  </p>
-                )}
-                {activeStationMatch.station.credit && (
-                  <p className="weather-inspector-credit">
-                    {activeStationMatch.station.credit}
-                  </p>
-                )}
-              </div>
+              <span>
+                {Math.round(activeStationMatch.station.elevation_m)} m ·
+              </span>
             )}
+            {elevation !== undefined && (
+              <span>{elevation.toLocaleString()} m · </span>
+            )}
+            <span>{formattedFrameTime}</span>
+            {badge && badge.text && (
+              <span
+                className={`weather-inspector-badge weather-inspector-badge--${badge.kind}`}
+              >
+                {badge.text}
+              </span>
+            )}
+          </div>
+        </div>
+        <button
+          type="button"
+          className="weather-inspector-close"
+          onClick={onClose}
+          aria-label="Close inspector"
+          title="Close (Esc)"
+        >
+          ×
+        </button>
+      </div>
 
-            <dl className="weather-inspector-list">
-              {Object.entries(manifest.layers).map(([k, spec]) => {
-                const isMissing = currentFrame.missing?.includes(k) ?? false;
-                const byte = k in layerBytes ? layerBytes[k] : undefined;
-                const isActive = k === layer;
-                const swatch =
-                  byte !== undefined
-                    ? swatchColorForByte(manifest, k, byte)
+      <div className="weather-inspector-body">
+        {activeStationMatch && (
+          <div className="weather-inspector-station">
+            <div className="weather-inspector-section-label">
+              Station snow depth
+            </div>
+            {activeStationMatch.hasFrameData ? (
+              (() => {
+                const st = activeStationMatch.station;
+                const measured = st.measured_cm;
+                const model = st.model_cm;
+                const diff =
+                  measured != null && model != null
+                    ? Math.round((model - measured) * 10) / 10
                     : null;
-                const text = isMissing
-                  ? "N/A"
-                  : byte === undefined
-                    ? "…"
-                    : describeByte(manifest, k, byte);
+                const barMax = Math.max(measured ?? 0, model ?? 0, 1);
 
                 return (
-                  <div
-                    key={k}
-                    className={`weather-inspector-row${
-                      isActive ? " weather-inspector-row--active" : ""
-                    }`}
-                  >
-                    <dt>{spec.title}</dt>
-                    <dd className={loadingValues ? "is-stale" : undefined}>
-                      {swatch && (
-                        <span
-                          className="weather-inspector-swatch"
-                          style={{ backgroundColor: swatch }}
-                          aria-hidden="true"
-                        />
-                      )}
-                      <span>{text}</span>
-                    </dd>
-                  </div>
-                );
-              })}
-            </dl>
-
-            {availableCharts.length > 0 && frames.length > 1 && (
-              <div className="weather-inspector-over">
-                <button
-                  type="button"
-                  className="weather-inspector-over-btn"
-                  aria-expanded={chartsOpen}
-                  onClick={() => setChartsOpen((open) => !open)}
-                >
-                  {chartsOpen ? "Hide over time" : "Show over time"}
-                </button>
-
-                {chartsOpen && (
-                  <div className="weather-inspector-charts">
-                    {chartLoading ? (
-                      <div className="weather-inspector-chart-loading">
-                        Loading {frames.length} time steps…
-                      </div>
-                    ) : (
-                      <>
-                        {availableCharts.map((chart) => {
-                          const primaryKey = chart.layers[0];
-                          const secondaryKey = chart.layers[1];
-                          const spec = getLayerSpec(manifest, primaryKey);
-                          if (!spec) return null;
-
-                          const primaryVals = chartSeries[primaryKey] ?? [];
-                          const secondaryVals = secondaryKey
-                            ? (chartSeries[secondaryKey] ?? [])
-                            : [];
-                          const extraMeasured =
-                            chart.id === "depth" ? stationMeasuredSeries : null;
-
-                          const allNums = [
-                            ...primaryVals,
-                            ...secondaryVals,
-                            ...(extraMeasured ?? []),
-                          ].filter((v): v is number => v != null);
-
-                          if (allNums.length === 0) {
-                            return (
-                              <div
-                                key={chart.id}
-                                className="weather-inspector-chart"
-                              >
-                                <div className="weather-inspector-chart-head">
-                                  <span>{chart.title}</span>
-                                  <b>–</b>
-                                </div>
-                              </div>
-                            );
-                          }
-
-                          const minFloor =
-                            spec.unit === "cm"
-                              ? 10
-                              : spec.unit === "km/h"
-                                ? 20
-                                : 1;
-                          const hi = Math.max(...allNums, minFloor);
-                          const lo = Math.min(0, ...allNums);
-                          const span = hi - lo || 1;
-                          const yOf = (v: number) =>
-                            CHART_H - 3 - ((v - lo) / span) * (CHART_H - 6);
-
-                          const buildPath = (vals: Array<number | null>) => {
-                            let d = "";
-                            let pen = false;
-                            vals.forEach((v, i) => {
-                              if (v == null) {
-                                pen = false;
-                                return;
-                              }
-                              const x = chartX(i, frames.length).toFixed(1);
-                              const y = yOf(v).toFixed(1);
-                              d += `${pen ? "L" : "M"}${x},${y}`;
-                              pen = true;
-                            });
-                            return d;
-                          };
-
-                          const unit = spec.unit ?? "";
-                          const fmtNum = (v: number) =>
-                            `${Math.round(v)}${unit ? ` ${unit}` : ""}`;
-
-                          const curVal = primaryVals[safeFrame];
-                          const nowX = chartX(nowIdx, frames.length);
-                          const olX =
-                            outlookIdx > 0
-                              ? chartX(outlookIdx - 1, frames.length)
-                              : null;
-
-                          return (
+                  <>
+                    <div className="weather-inspector-compare-bars">
+                      <div className="weather-inspector-bar-row">
+                        <span className="weather-inspector-bar-label">
+                          Measured
+                        </span>
+                        <div className="weather-inspector-bar-track">
+                          {measured != null && (
                             <div
-                              key={chart.id}
-                              className="weather-inspector-chart"
-                            >
-                              <div className="weather-inspector-chart-head">
-                                <span>{chart.title}</span>
-                                <b>
-                                  {curVal != null ? `${fmtNum(curVal)} · ` : ""}
-                                  {fmtNum(Math.min(...allNums))}–
-                                  {fmtNum(Math.max(...allNums))}
-                                </b>
-                              </div>
-                              <svg
-                                className="weather-inspector-chart-svg"
-                                viewBox={`0 0 ${CHART_W} ${CHART_H}`}
-                                role="img"
-                                aria-label={`${chart.title} over time, click or drag to change time`}
-                                onPointerDown={handleChartPointerDown}
-                                onPointerMove={handleChartPointerMove}
-                              >
-                                {nowIdx < frames.length - 1 && (
-                                  <rect
-                                    x={nowX}
-                                    y={0}
-                                    width={Math.max(
-                                      0,
-                                      CHART_W - CHART_PAD_X - nowX,
-                                    )}
-                                    height={CHART_H}
-                                    fill="var(--wi-fc-soft)"
-                                    opacity={0.75}
-                                  />
-                                )}
-                                {olX != null && (
-                                  <rect
-                                    x={olX}
-                                    y={0}
-                                    width={Math.max(
-                                      0,
-                                      CHART_W - CHART_PAD_X - olX,
-                                    )}
-                                    height={CHART_H}
-                                    fill="var(--wi-ol-soft)"
-                                  />
-                                )}
-                                <line
-                                  x1={0}
-                                  x2={CHART_W}
-                                  y1={CHART_H - 0.5}
-                                  y2={CHART_H - 0.5}
-                                  stroke="var(--wi-line)"
-                                />
-
-                                {chart.kind === "bars" ? (
-                                  primaryVals.map((v, i) => {
-                                    if (!v) return null;
-                                    const x = chartX(i, frames.length) - 1.75;
-                                    const y = yOf(v);
-                                    const h = Math.max(1, yOf(lo) - y);
-                                    return (
-                                      <rect
-                                        key={i}
-                                        x={x}
-                                        y={y}
-                                        width={3.5}
-                                        height={h}
-                                        rx={1}
-                                        fill="var(--wi-accent)"
-                                      />
-                                    );
-                                  })
-                                ) : (
-                                  <>
-                                    {(() => {
-                                      const d = buildPath(primaryVals);
-                                      return d ? (
-                                        <path
-                                          d={d}
-                                          fill="none"
-                                          stroke="var(--wi-accent)"
-                                          strokeWidth={1.7}
-                                          strokeLinejoin="round"
-                                          strokeLinecap="round"
-                                        />
-                                      ) : null;
-                                    })()}
-                                    {secondaryKey &&
-                                      (() => {
-                                        const d = buildPath(secondaryVals);
-                                        return d ? (
-                                          <path
-                                            d={d}
-                                            fill="none"
-                                            stroke="var(--wi-accent)"
-                                            strokeWidth={1.4}
-                                            strokeDasharray="3 2"
-                                            opacity={0.7}
-                                          />
-                                        ) : null;
-                                      })()}
-                                    {extraMeasured &&
-                                      (() => {
-                                        const d = buildPath(extraMeasured);
-                                        return d ? (
-                                          <path
-                                            d={d}
-                                            fill="none"
-                                            stroke="var(--wi-measured)"
-                                            strokeWidth={1.6}
-                                            strokeDasharray="2.5 2"
-                                          />
-                                        ) : null;
-                                      })()}
-                                  </>
-                                )}
-
-                                <line
-                                  x1={cursorX}
-                                  x2={cursorX}
-                                  y1={0}
-                                  y2={CHART_H}
-                                  stroke="var(--wi-ink)"
-                                  strokeWidth={1.25}
-                                />
-                                {curVal != null && (
-                                  <circle
-                                    cx={cursorX}
-                                    cy={yOf(curVal)}
-                                    r={2.8}
-                                    fill="var(--wi-ink)"
-                                    stroke="#fff"
-                                    strokeWidth={1.2}
-                                  />
-                                )}
-                              </svg>
-                            </div>
-                          );
-                        })}
-
-                        <div className="weather-inspector-chart-axis">
-                          <span>
-                            {formatTime(frames[0].time, manifest, {
-                              weekday: "short",
-                              day: "numeric",
-                            })}
-                          </span>
-                          <span className="weather-inspector-chart-legend">
-                            {nowIdx < frames.length - 1 && (
-                              <span>
-                                <i
-                                  className="weather-inspector-chart-legend-dot"
-                                  style={{ background: "var(--wi-fc-soft)" }}
-                                />
-                                forecast
-                              </span>
-                            )}
-                            {stationMeasuredSeries && (
-                              <span>
-                                <i
-                                  className="weather-inspector-chart-legend-dot"
-                                  style={{ background: "var(--wi-measured)" }}
-                                />
-                                measured
-                              </span>
-                            )}
-                          </span>
-                          <span>
-                            {formatTime(
-                              frames[frames.length - 1].time,
-                              manifest,
-                              {
-                                weekday: "short",
-                                day: "numeric",
-                              },
-                            )}
-                          </span>
+                              className="weather-inspector-bar-fill weather-inspector-bar-fill--measured"
+                              style={{
+                                width: `${Math.min(
+                                  100,
+                                  (measured / barMax) * 100,
+                                ).toFixed(1)}%`,
+                              }}
+                            />
+                          )}
                         </div>
-                      </>
-                    )}
+                        <span className="weather-inspector-bar-val">
+                          {formatCm(measured)}
+                        </span>
+                      </div>
+                      <div className="weather-inspector-bar-row">
+                        <span
+                          className="weather-inspector-bar-label"
+                          title={`Model cell at ${st.cell_elevation_m} m`}
+                        >
+                          Model
+                        </span>
+                        <div className="weather-inspector-bar-track">
+                          {model != null && (
+                            <div
+                              className="weather-inspector-bar-fill weather-inspector-bar-fill--model"
+                              style={{
+                                width: `${Math.min(
+                                  100,
+                                  (model / barMax) * 100,
+                                ).toFixed(1)}%`,
+                              }}
+                            />
+                          )}
+                        </div>
+                        <span className="weather-inspector-bar-val">
+                          {formatCm(model)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="weather-inspector-diff">
+                      <span className="weather-inspector-diff-label">
+                        {diff != null
+                          ? `Model − measured (cell ${st.cell_elevation_m} m)`
+                          : `Model cell at ${st.cell_elevation_m} m`}
+                      </span>
+                      {diff != null && (
+                        <span
+                          className={`weather-inspector-diff-value ${
+                            diff > 0
+                              ? "weather-inspector-diff-value--pos"
+                              : diff < 0
+                                ? "weather-inspector-diff-value--neg"
+                                : ""
+                          }`}
+                        >
+                          {diff > 0 ? "+" : diff < 0 ? "−" : ""}
+                          {Math.abs(diff)} cm
+                        </span>
+                      )}
+                    </div>
+                  </>
+                );
+              })()
+            ) : (
+              <p className="weather-inspector-station-note">
+                No station observation for this time step. Model conditions at
+                this location are shown below.
+              </p>
+            )}
+            {activeStationMatch.station.credit && (
+              <p className="weather-inspector-credit">
+                {activeStationMatch.station.credit}
+              </p>
+            )}
+          </div>
+        )}
+
+        <dl className="weather-inspector-list">
+          {Object.entries(manifest.layers).map(([k, spec]) => {
+            const isMissing = currentFrame.missing?.includes(k) ?? false;
+            const byte = k in layerBytes ? layerBytes[k] : undefined;
+            const isActive = k === layer;
+            const swatch =
+              byte !== undefined ? swatchColorForByte(manifest, k, byte) : null;
+            const text = isMissing
+              ? "N/A"
+              : byte === undefined
+                ? "…"
+                : describeByte(manifest, k, byte);
+
+            return (
+              <div
+                key={k}
+                className={`weather-inspector-row${
+                  isActive ? " weather-inspector-row--active" : ""
+                }`}
+              >
+                <dt>{spec.title}</dt>
+                <dd className={loadingValues ? "is-stale" : undefined}>
+                  {swatch && (
+                    <span
+                      className="weather-inspector-swatch"
+                      style={{ backgroundColor: swatch }}
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span>{text}</span>
+                </dd>
+              </div>
+            );
+          })}
+        </dl>
+
+        {availableCharts.length > 0 && frames.length > 1 && (
+          <div className="weather-inspector-over">
+            <button
+              type="button"
+              className="weather-inspector-over-btn"
+              aria-expanded={chartsOpen}
+              onClick={() => setChartsOpen((open) => !open)}
+            >
+              {chartsOpen ? "Hide over time" : "Show over time"}
+            </button>
+
+            {chartsOpen && (
+              <div className="weather-inspector-charts">
+                {chartLoading ? (
+                  <div className="weather-inspector-chart-loading">
+                    Loading {frames.length} time steps…
                   </div>
+                ) : (
+                  <>
+                    {availableCharts.map((chart) => {
+                      const primaryKey = chart.layers[0];
+                      const secondaryKey = chart.layers[1];
+                      const spec = getLayerSpec(manifest, primaryKey);
+                      if (!spec) return null;
+
+                      const primaryVals = chartSeries[primaryKey] ?? [];
+                      const secondaryVals = secondaryKey
+                        ? (chartSeries[secondaryKey] ?? [])
+                        : [];
+                      const extraMeasured =
+                        chart.id === "depth" ? stationMeasuredSeries : null;
+
+                      const allNums = [
+                        ...primaryVals,
+                        ...secondaryVals,
+                        ...(extraMeasured ?? []),
+                      ].filter((v): v is number => v != null);
+
+                      if (allNums.length === 0) {
+                        return (
+                          <div
+                            key={chart.id}
+                            className="weather-inspector-chart"
+                          >
+                            <div className="weather-inspector-chart-head">
+                              <span>{chart.title}</span>
+                              <b>–</b>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      const minFloor =
+                        spec.unit === "cm" ? 10 : spec.unit === "km/h" ? 20 : 1;
+                      const hi = Math.max(...allNums, minFloor);
+                      const lo = Math.min(0, ...allNums);
+                      const span = hi - lo || 1;
+                      const yOf = (v: number) =>
+                        CHART_H - 3 - ((v - lo) / span) * (CHART_H - 6);
+
+                      const buildPath = (vals: Array<number | null>) => {
+                        let d = "";
+                        let pen = false;
+                        vals.forEach((v, i) => {
+                          if (v == null) {
+                            pen = false;
+                            return;
+                          }
+                          const x = chartX(i, frames.length).toFixed(1);
+                          const y = yOf(v).toFixed(1);
+                          d += `${pen ? "L" : "M"}${x},${y}`;
+                          pen = true;
+                        });
+                        return d;
+                      };
+
+                      const unit = spec.unit ?? "";
+                      const fmtNum = (v: number) =>
+                        `${Math.round(v)}${unit ? ` ${unit}` : ""}`;
+
+                      const curVal = primaryVals[safeFrame];
+                      const nowX = chartX(nowIdx, frames.length);
+                      const olX =
+                        outlookIdx > 0
+                          ? chartX(outlookIdx - 1, frames.length)
+                          : null;
+
+                      return (
+                        <div key={chart.id} className="weather-inspector-chart">
+                          <div className="weather-inspector-chart-head">
+                            <span>{chart.title}</span>
+                            <b>
+                              {curVal != null ? `${fmtNum(curVal)} · ` : ""}
+                              {fmtNum(Math.min(...allNums))}–
+                              {fmtNum(Math.max(...allNums))}
+                            </b>
+                          </div>
+                          <svg
+                            className="weather-inspector-chart-svg"
+                            viewBox={`0 0 ${CHART_W} ${CHART_H}`}
+                            role="img"
+                            aria-label={`${chart.title} over time, click or drag to change time`}
+                            onPointerDown={handleChartPointerDown}
+                            onPointerMove={handleChartPointerMove}
+                          >
+                            {nowIdx < frames.length - 1 && (
+                              <rect
+                                x={nowX}
+                                y={0}
+                                width={Math.max(
+                                  0,
+                                  CHART_W - CHART_PAD_X - nowX,
+                                )}
+                                height={CHART_H}
+                                fill="var(--wi-fc-soft)"
+                                opacity={0.75}
+                              />
+                            )}
+                            {olX != null && (
+                              <rect
+                                x={olX}
+                                y={0}
+                                width={Math.max(0, CHART_W - CHART_PAD_X - olX)}
+                                height={CHART_H}
+                                fill="var(--wi-ol-soft)"
+                              />
+                            )}
+                            <line
+                              x1={0}
+                              x2={CHART_W}
+                              y1={CHART_H - 0.5}
+                              y2={CHART_H - 0.5}
+                              stroke="var(--wi-line)"
+                            />
+
+                            {chart.kind === "bars" ? (
+                              primaryVals.map((v, i) => {
+                                if (!v) return null;
+                                const x = chartX(i, frames.length) - 1.75;
+                                const y = yOf(v);
+                                const h = Math.max(1, yOf(lo) - y);
+                                return (
+                                  <rect
+                                    key={i}
+                                    x={x}
+                                    y={y}
+                                    width={3.5}
+                                    height={h}
+                                    rx={1}
+                                    fill="var(--wi-accent)"
+                                  />
+                                );
+                              })
+                            ) : (
+                              <>
+                                {(() => {
+                                  const d = buildPath(primaryVals);
+                                  return d ? (
+                                    <path
+                                      d={d}
+                                      fill="none"
+                                      stroke="var(--wi-accent)"
+                                      strokeWidth={1.7}
+                                      strokeLinejoin="round"
+                                      strokeLinecap="round"
+                                    />
+                                  ) : null;
+                                })()}
+                                {secondaryKey &&
+                                  (() => {
+                                    const d = buildPath(secondaryVals);
+                                    return d ? (
+                                      <path
+                                        d={d}
+                                        fill="none"
+                                        stroke="var(--wi-accent)"
+                                        strokeWidth={1.4}
+                                        strokeDasharray="3 2"
+                                        opacity={0.7}
+                                      />
+                                    ) : null;
+                                  })()}
+                                {extraMeasured &&
+                                  (() => {
+                                    const d = buildPath(extraMeasured);
+                                    return d ? (
+                                      <path
+                                        d={d}
+                                        fill="none"
+                                        stroke="var(--wi-measured)"
+                                        strokeWidth={1.6}
+                                        strokeDasharray="2.5 2"
+                                      />
+                                    ) : null;
+                                  })()}
+                              </>
+                            )}
+
+                            <line
+                              x1={cursorX}
+                              x2={cursorX}
+                              y1={0}
+                              y2={CHART_H}
+                              stroke="var(--wi-ink)"
+                              strokeWidth={1.25}
+                            />
+                            {curVal != null && (
+                              <circle
+                                cx={cursorX}
+                                cy={yOf(curVal)}
+                                r={2.8}
+                                fill="var(--wi-ink)"
+                                stroke="#fff"
+                                strokeWidth={1.2}
+                              />
+                            )}
+                          </svg>
+                        </div>
+                      );
+                    })}
+
+                    <div className="weather-inspector-chart-axis">
+                      <span>
+                        {formatTime(frames[0].time, manifest, {
+                          weekday: "short",
+                          day: "numeric",
+                        })}
+                      </span>
+                      <span className="weather-inspector-chart-legend">
+                        {nowIdx < frames.length - 1 && (
+                          <span>
+                            <i
+                              className="weather-inspector-chart-legend-dot"
+                              style={{ background: "var(--wi-fc-soft)" }}
+                            />
+                            forecast
+                          </span>
+                        )}
+                        {stationMeasuredSeries && (
+                          <span>
+                            <i
+                              className="weather-inspector-chart-legend-dot"
+                              style={{ background: "var(--wi-measured)" }}
+                            />
+                            measured
+                          </span>
+                        )}
+                      </span>
+                      <span>
+                        {formatTime(frames[frames.length - 1].time, manifest, {
+                          weekday: "short",
+                          day: "numeric",
+                        })}
+                      </span>
+                    </div>
+                  </>
                 )}
               </div>
             )}
-
-            <div className="weather-inspector-footer">
-              <span>{formatCoords(selection.lat, selection.lng)}</span>
-              <span>Model estimate</span>
-            </div>
           </div>
-        </aside>
-      )}
+        )}
 
-      {tooltip && (
-        <div
-          ref={tooltipRef}
-          className="weather-inspector-tooltip"
-          style={tooltipStyle}
-          role="status"
-          aria-live="off"
-        >
-          {tooltip.swatch && (
-            <span
-              className="weather-inspector-swatch"
-              style={{ backgroundColor: tooltip.swatch }}
-              aria-hidden="true"
-            />
-          )}
-          <span>{tooltip.text}</span>
+        <div className="weather-inspector-footer">
+          <span>{formatCoords(selection.lat, selection.lng)}</span>
+          <span>Model estimate</span>
         </div>
-      )}
-    </>
+      </div>
+    </aside>
   );
 }
