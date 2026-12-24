@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   type Manifest,
-  type LayerClass,
   type LayerSpec,
   type ManifestFrame,
   REGIONS,
-  valueOf,
 } from "./data";
+import { getLayerClasses, rampCss } from "./format";
+import type { WeatherHoverStore } from "./hoverStore";
+import { WeatherLegend } from "./WeatherLegend";
 import "./WeatherPanel.css";
 
 export interface WeatherPanelProps {
@@ -17,7 +18,7 @@ export interface WeatherPanelProps {
   playing: boolean;
   stations: boolean;
   covered: boolean;
-  hoverByte: number | null;
+  hoverStore: WeatherHoverStore;
   onLayer: (layer: string) => void;
   onFrame: (index: number) => void;
   onPlaying: (playing: boolean) => void;
@@ -72,35 +73,10 @@ function formatSpan(hours: number): string {
   return h < 96 ? `${h} h` : `${Math.round(h / 24)} d`;
 }
 
-function formatNum(v: number, unit?: string): string {
-  const decimals = unit === "°C" && !Number.isInteger(v) ? 1 : 0;
-  return v.toFixed(decimals).replace("-", "−");
-}
-
-function rampCss(spec: LayerSpec): string {
-  const stops = spec.stops;
-  if (!stops || stops.length === 0) {
-    return "linear-gradient(to right, #94a3b8, #0b5cd6)";
-  }
-  const lo = spec.min ?? 0;
-  const hi = spec.max ?? stops[stops.length - 1][0];
-  const denom = hi - lo || 1;
-  return `linear-gradient(to right, ${stops
-    .map(([v, c]) => `${c} ${((100 * (v - lo)) / denom).toFixed(1)}%`)
-    .join(", ")})`;
-}
-
-function classesOf(
-  manifest: Manifest,
-  spec: LayerSpec,
-): Record<string, LayerClass> {
-  return spec.classes ?? manifest.classes ?? {};
-}
-
 function swatchCss(manifest: Manifest, spec: LayerSpec): string {
   if (spec.kind !== "classes") return rampCss(spec);
   const own = Boolean(spec.classes);
-  const cs = Object.values(classesOf(manifest, spec))
+  const cs = Object.values(getLayerClasses(manifest, spec))
     .map((c) => c.colour)
     .filter((c) => !/^#fff(fff)?$/i.test(c) && !/^#[0-9a-f]{6}00$/i.test(c))
     .slice(own ? 0 : 1, 6);
@@ -111,10 +87,6 @@ function swatchCss(manifest: Manifest, spec: LayerSpec): string {
         `${c} ${((100 * i) / cs.length).toFixed(1)}% ${((100 * (i + 1)) / cs.length).toFixed(1)}%`,
     )
     .join(", ")})`;
-}
-
-function isClearColour(colour: string): boolean {
-  return /^#[0-9a-f]{6}00$/i.test(colour) || colour === "transparent";
 }
 
 function formatAgeHours(ms: number): string {
@@ -133,7 +105,7 @@ export function WeatherPanel({
   playing,
   stations,
   covered,
-  hoverByte,
+  hoverStore,
   onLayer,
   onFrame,
   onPlaying,
@@ -189,7 +161,6 @@ export function WeatherPanel({
     };
   }, []);
   const layersRef = useRef<HTMLFieldSetElement | null>(null);
-  const classesRef = useRef<HTMLUListElement | null>(null);
   const dragStartY = useRef<number | null>(null);
   const draggedRef = useRef(false);
 
@@ -218,19 +189,6 @@ export function WeatherPanel({
       behavior: "smooth",
     });
   }, [activeLayerKey]);
-
-  // Scroll hovered class into view on horizontal mobile strip
-  useEffect(() => {
-    const list = classesRef.current;
-    if (!list || hoverByte == null || list.scrollWidth <= list.clientWidth)
-      return;
-    const onEl = list.querySelector<HTMLElement>("li.on");
-    if (!onEl) return;
-    list.scrollTo({
-      left: onEl.offsetLeft - list.offsetLeft - 24,
-      behavior: "smooth",
-    });
-  }, [hoverByte, activeLayerKey]);
 
   // Timeline geometry
   const frameCount = frames.length;
@@ -353,73 +311,6 @@ export function WeatherPanel({
     const zone = m.timezone ? shortTzName(currentFrame.time, locale, tz) : "";
     return { main, zone };
   }, [currentFrame, locale, tz, m.timezone]);
-
-  // Legend scale labels for continuous ramp
-  const rampLabels = useMemo(() => {
-    if (!spec || spec.kind === "classes" || !spec.stops?.length) return [];
-    const lo = spec.min ?? 0;
-    const hi = spec.max ?? spec.stops[spec.stops.length - 1][0];
-    const denom = hi - lo || 1;
-    const at = (v: number) => (100 * (v - lo)) / denom;
-    const shown = [spec.stops[0][0], hi];
-    for (const [v] of spec.stops.slice(1, -1)) {
-      if (shown.every((s) => Math.abs(at(s) - at(v)) >= 7)) {
-        shown.push(v);
-      }
-    }
-    shown.sort((a, b) => a - b);
-    return shown.map((v, i) => ({
-      value: v,
-      left: at(v),
-      text: `${formatNum(v, spec.unit)}${
-        i === shown.length - 1
-          ? `${spec.unit === "°C" ? "" : "+"}${spec.unit ? ` ${spec.unit}` : ""}`
-          : ""
-      }`,
-    }));
-  }, [spec]);
-
-  // Hover readout (uses valueOf from ./data)
-  const hoverReadout = useMemo(() => {
-    if (hoverByte == null || !spec) return null;
-    if (hoverByte === 0) {
-      return {
-        text: spec.only_snow ? "No snow" : "No data",
-        colour: null as string | null,
-      };
-    }
-    if (spec.kind === "classes") {
-      const cls = classesOf(m, spec)[String(hoverByte)];
-      return cls
-        ? { text: cls.name, colour: cls.colour }
-        : { text: "–", colour: null };
-    }
-    if (spec.top && hoverByte === 255) {
-      return { text: spec.top.name, colour: spec.top.colour };
-    }
-    const rawVal: number | null = valueOf(manifest, activeLayerKey, hoverByte);
-    if (rawVal == null || !Number.isFinite(rawVal)) {
-      return { text: "–", colour: null };
-    }
-    const prefix = hoverByte === 255 && spec.unit !== "°C" ? "≥ " : "";
-    const formatted = rawVal
-      .toFixed(spec.unit === "°C" ? 1 : 0)
-      .replace("-", "−");
-    return {
-      text: `${prefix}${formatted}${spec.unit ? ` ${spec.unit}` : ""}`,
-      colour: null,
-    };
-  }, [hoverByte, spec, m, manifest, activeLayerKey]);
-
-  const hoverOnTop = Boolean(spec?.top && hoverByte === 255);
-  const hoverMarkLeft =
-    spec &&
-    spec.kind !== "classes" &&
-    hoverByte != null &&
-    hoverByte > 0 &&
-    !hoverOnTop
-      ? `${((100 * (hoverByte - 1)) / (spec.top ? 253 : 254)).toFixed(1)}%`
-      : null;
 
   const isMissingLayer = Boolean(
     currentFrame?.missing?.includes(activeLayerKey),
@@ -864,97 +755,16 @@ export function WeatherPanel({
 
         {/* Legend with hover indicator */}
         {spec && (
-          <div className="sc-legend-wrap" aria-label="Legend">
-            <div className="sc-legend-head">
-              <h2 className="sc-legend-title">
-                {spec.title}
-                {spec.unit ? ` · ${spec.unit}` : ""}
-              </h2>
-              {hoverReadout && (
-                <span className="sc-hover-readout" aria-live="polite">
-                  {hoverReadout.colour && (
-                    <span
-                      className="sc-hover-dot"
-                      style={{ background: hoverReadout.colour }}
-                      aria-hidden="true"
-                    />
-                  )}
-                  <span>{hoverReadout.text}</span>
-                </span>
-              )}
-            </div>
-
-            {spec.kind === "classes" ? (
-              <ul ref={classesRef} className="sc-classes">
-                {Object.entries(classesOf(m, spec)).map(([id, cls]) => {
-                  const isOn = hoverByte != null && String(hoverByte) === id;
-                  const clear = isClearColour(cls.colour);
-                  return (
-                    <li key={id} className={isOn ? "on" : undefined}>
-                      <span
-                        className={`sc-class-dot${clear ? " clear" : ""}`}
-                        style={clear ? undefined : { background: cls.colour }}
-                        aria-hidden="true"
-                      />
-                      <span>{cls.name}</span>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : (
-              <div className="sc-ramp-row">
-                <div className="sc-ramp">
-                  <div
-                    className="sc-ramp-bar"
-                    style={{ background: rampCss(spec) }}
-                  >
-                    {hoverMarkLeft && (
-                      <span
-                        className="sc-ramp-mark"
-                        style={{ left: hoverMarkLeft }}
-                        aria-hidden="true"
-                      />
-                    )}
-                  </div>
-                  <div className="sc-ramp-scale" aria-hidden="true">
-                    {rampLabels.map((lbl) => (
-                      <span
-                        key={lbl.value}
-                        style={{ left: `${lbl.left.toFixed(1)}%` }}
-                      >
-                        {lbl.text}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                {spec.top && (
-                  <div className={`sc-top-chip${hoverOnTop ? " on" : ""}`}>
-                    <span
-                      className="sc-class-dot"
-                      style={{ background: spec.top.colour }}
-                      aria-hidden="true"
-                    />
-                    <span>{spec.top.name}</span>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {isMissingLayer ? (
-              <p className="sc-legend-note warn">
-                {spec.title} is not available for this time.
-              </p>
-            ) : safeFrame === nowIdx && isStale ? (
-              <p className="sc-legend-note warn">
-                Latest analysis is{" "}
-                {Math.max(0, Math.floor(nowFrameAgeMs / 3_600_000))} h old.
-                {isWaiting ? " Waiting for complete weather inputs." : ""}
-              </p>
-            ) : spec.only_snow ? (
-              <p className="sc-legend-note">Shown only where there is snow.</p>
-            ) : null}
-          </div>
+          <WeatherLegend
+            manifest={m}
+            layer={activeLayerKey}
+            spec={spec}
+            hoverStore={hoverStore}
+            isMissingLayer={isMissingLayer}
+            isStaleNow={safeFrame === nowIdx && isStale}
+            nowFrameAgeMs={nowFrameAgeMs}
+            isWaiting={isWaiting}
+          />
         )}
 
         {/* Timeline: transport, local time + freshness, past/forecast/outlook scrubber */}

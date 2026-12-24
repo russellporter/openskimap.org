@@ -19,6 +19,8 @@ import {
   loadManifest,
   type Manifest,
 } from "./data";
+import { createWeatherHoverStore } from "./hoverStore";
+import { WeatherHoverTooltip } from "./WeatherHoverTooltip";
 import {
   WeatherInspector,
   type WeatherInspectorSelection,
@@ -84,7 +86,7 @@ export default function Snowcast({
     () => localStorage.getItem("snowcastStations") !== "false",
   );
   const [selection, select] = useState<WeatherInspectorSelection | null>(null);
-  const [hoverByte, setHoverByte] = useState<number | null>(null);
+  const [hoverStore] = useState(createWeatherHoverStore);
   const renderer = useRef<WeatherMap | null>(null);
   const point = request?.point;
   const target = point ? regionAt(point[0], point[1]) : region;
@@ -313,7 +315,7 @@ export default function Snowcast({
   return (
     <>
       <WeatherPanel
-        {...{ manifest, run, frame, layer, playing, stations, hoverByte }}
+        {...{ manifest, run, frame, layer, playing, stations, hoverStore }}
         covered={!!region}
         onFrame={seek}
         onLayer={setLayer}
@@ -337,8 +339,10 @@ export default function Snowcast({
           elevationAt,
         }}
         onFrame={seek}
-        onHover={setHoverByte}
         onClose={() => select(null)}
+      />
+      <WeatherHoverTooltip
+        {...{ map, run, manifest, frame, layer, hoverStore }}
       />
     </>
   );
