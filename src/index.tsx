@@ -274,9 +274,6 @@ function initialize() {
 
   update(store._state, store._state);
 
-  // Initialize tracks on the map
-  map.setTracks(store._state.tracks);
-
   // Store map reference for use in update function
   mapInstance = map;
 
@@ -290,11 +287,6 @@ function initialize() {
       showInfo: state.selectedObject?.showInfo ?? true,
       markers: state.markers,
     });
-
-    if (changes.mapStyle !== undefined) {
-      map.setStyle(state.mapStyle);
-      localStorage.setItem("mapStyle", state.mapStyle);
-    }
 
     if (
       changes.snowcast !== undefined ||
@@ -380,6 +372,11 @@ function initialize() {
     if (changes.tracks !== undefined) {
       localStorage.setItem("tracks", JSON.stringify(state.tracks));
       map.setTracks(state.tracks);
+    }
+
+    if (changes.mapStyle !== undefined) {
+      map.setStyle(state.mapStyle);
+      localStorage.setItem("mapStyle", state.mapStyle);
     }
 
     // Handle track drawing state
