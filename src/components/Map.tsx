@@ -23,6 +23,22 @@ import { LogoControl } from "./LogoControl";
 import { panToZoomLevel } from "./MapConstants";
 import { getFilterRules } from "./MapFilterRules";
 import { MapInteractionManager } from "./MapInteractionManager";
+import {
+  BaseLayerMetadata,
+  computeLayerFilterUpdate,
+  createTrackGeoJSON,
+  createTrackLineLayer,
+  createTrackOutlineLayer,
+  diffTracks,
+  extractBaseLayerMetadata,
+  getBaseLayerVisibility,
+  getContourBeforeId,
+  getHillshadeVisibility,
+  getSlopeOverlayBeforeId,
+  getSlopeOverlaySourceId,
+  getSlopeOverlayTileUrl,
+  isFilterableLayer,
+} from "./MapStyleHelpers";
 import { getVisibleSkiAreasCount } from "./MapVisibilityUtils";
 import { registerSatelliteTileProtocol } from "./SatelliteTileProtocol";
 import { SearchBarControl } from "./SearchBarControl";
@@ -56,6 +72,9 @@ export class Map {
   private geolocateControl: maplibregl.GeolocateControl;
   private currentStyle: MapStyle | null = null;
   private currentFilters: MapFilters = defaultMapFilters;
+  private currentUnitSystem: UnitSystem = getUnitSystem_NonReactive();
+  private baseLayerMetadata: BaseLayerMetadata[] = [];
+  private activeTrackIds: Set<string> = new Set();
   private terrainEnabled = false;
   private terrainInspectorEnabled = false;
   private terrainExaggeration = 1;
@@ -216,17 +235,21 @@ export class Map {
       }
     });
 
+    this.updateScaleControlUnits(this.currentUnitSystem);
     addUnitSystemChangeListener_NonReactive({
       onUnitSystemChange: (unitSystem) => {
-        this.waitForMapLoaded(() => {
-          if (this.currentStyle) {
-            // Has a side-effect of applying some unit specific styling
-            this.setStyle(this.currentStyle);
-          }
-        });
         this.updateScaleControlUnits(unitSystem);
+        if (unitSystem === this.currentUnitSystem) {
+          return;
+        }
+        this.currentUnitSystem = unitSystem;
+        if (this.currentStyle !== null) {
+          this.waitForMapLoaded(() => {
+            this.applyUnitSystemToMap(unitSystem);
+          });
+        }
       },
-      triggerWhenInitialized: true,
+      triggerWhenInitialized: false,
     });
 
     // Update camera position on map movement
@@ -254,6 +277,270 @@ export class Map {
     const unit = unitSystem === "imperial" ? " ft" : " m";
     return ["concat", ["get", "ele"], unit];
   }
+
+  private getContourTiles(unitSystem: UnitSystem): string[] {
+    return [
+      this.demSource.contourProtocolUrl({
+        multiplier: this.getContourMultiplier(unitSystem),
+        thresholds: {
+          11: [200, 1000],
+          12: [100, 500],
+          // ideally this would be a higher zoom like 14-15 but the terrain tiles are only available globally up to zoom 13
+          13: [10, 100],
+        },
+        // Reduces the amount of tiles that need to be loaded and rendered.
+        overzoom: 1,
+        contourLayer: "contours",
+        elevationKey: "ele",
+        levelKey: "level",
+      }),
+    ];
+  }
+
+  private getContourLinesLayer(): maplibregl.LineLayerSpecification {
+    return {
+      id: "contour-lines",
+      type: "line",
+      source: "contours",
+      "source-layer": "contours",
+      paint: {
+        "line-color": "rgba(0,0,0, 10%)",
+        "line-width": [
+          "match",
+          ["get", "level"],
+          1,
+          1,
+          0.5,
+        ] as maplibregl.ExpressionSpecification,
+      },
+    };
+  }
+
+  private getContourLabelsLayer(
+    unitSystem: UnitSystem,
+  ): maplibregl.SymbolLayerSpecification {
+    return {
+      id: "contour-labels",
+      type: "symbol",
+      source: "contours",
+      "source-layer": "contours",
+      filter: [">", ["get", "level"], 0] as maplibregl.ExpressionSpecification,
+      paint: {
+        "text-halo-color": "white",
+        "text-halo-width": 1,
+      },
+      layout: {
+        "symbol-spacing": 200,
+        "symbol-placement": "line",
+        "text-anchor": "center",
+        "text-size": 10,
+        "text-field": this.getContourTextFieldExpression(unitSystem),
+        "text-font": ["Noto Sans Regular"],
+      },
+    };
+  }
+
+  private getVisibilityOptions(
+    unitSystem: UnitSystem = this.currentUnitSystem,
+  ) {
+    return {
+      unitSystem,
+      terrainEnabled: this.terrainEnabled,
+      slopeOverlay: isSlopeOverlay(this.currentSlopeOverlay)
+        ? this.currentSlopeOverlay
+        : null,
+    };
+  }
+
+  private applyFiltersToMap = () => {
+    const filterRules = getFilterRules(this.currentFilters);
+    const visibilityOptions = this.getVisibilityOptions();
+
+    for (const meta of this.baseLayerMetadata) {
+      if (!isFilterableLayer(meta) || !this.map.getLayer(meta.id)) {
+        continue;
+      }
+
+      const { filter, visibility } = computeLayerFilterUpdate(
+        meta,
+        filterRules,
+        visibilityOptions,
+      );
+      this.map.setLayoutProperty(meta.id, "visibility", visibility);
+      this.map.setFilter(meta.id, filter);
+    }
+  };
+
+  private applyUnitSystemToMap = (unitSystem: UnitSystem) => {
+    const filterRules = getFilterRules(this.currentFilters);
+    const visibilityOptions = this.getVisibilityOptions(unitSystem);
+
+    for (const meta of this.baseLayerMetadata) {
+      if (!meta.id.endsWith("-metric") && !meta.id.endsWith("-imperial")) {
+        continue;
+      }
+      if (!this.map.getLayer(meta.id)) {
+        continue;
+      }
+
+      const { visibility } = computeLayerFilterUpdate(
+        meta,
+        filterRules,
+        visibilityOptions,
+      );
+      this.map.setLayoutProperty(meta.id, "visibility", visibility);
+    }
+
+    if (this.currentStyle === MapStyle.Terrain) {
+      const style = this.map.getStyle();
+      const beforeId = style ? getContourBeforeId(style.layers) : undefined;
+
+      if (this.map.getLayer("contour-labels")) {
+        this.map.removeLayer("contour-labels");
+      }
+      if (this.map.getLayer("contour-lines")) {
+        this.map.removeLayer("contour-lines");
+      }
+      if (this.map.getSource("contours")) {
+        this.map.removeSource("contours");
+      }
+
+      this.map.addSource("contours", {
+        type: "vector",
+        tiles: this.getContourTiles(unitSystem),
+        maxzoom: 16,
+      });
+      this.map.addLayer(this.getContourLinesLayer(), beforeId);
+      this.map.addLayer(this.getContourLabelsLayer(unitSystem), beforeId);
+    }
+  };
+
+  private syncSlopeOverlayToMap = () => {
+    if (this.map.getLayer("slope-terrain-overlay")) {
+      this.map.removeLayer("slope-terrain-overlay");
+    }
+
+    const style = this.map.getStyle();
+    if (style) {
+      for (const sourceId of Object.keys(style.sources)) {
+        if (
+          sourceId.startsWith("slope-terrain-") &&
+          this.map.getSource(sourceId)
+        ) {
+          this.map.removeSource(sourceId);
+        }
+      }
+    }
+
+    const activeOverlay = isSlopeOverlay(this.currentSlopeOverlay)
+      ? this.currentSlopeOverlay
+      : null;
+
+    if (activeOverlay && this.slopeRenderer?.checkSupport()) {
+      this.slopeRenderer.registerSlopeProtocol();
+      const sourceName = getSlopeOverlaySourceId(activeOverlay);
+      const tileUrl = getSlopeOverlayTileUrl(
+        activeOverlay,
+        this.demSource.sharedDemProtocolUrl,
+        this.slopeRenderer.sunExposureDate,
+      );
+
+      this.map.addSource(sourceName, {
+        type: "raster",
+        tiles: [tileUrl],
+        tileSize: 512,
+        minzoom: 5,
+        maxzoom: 16,
+      });
+
+      const updatedStyle = this.map.getStyle();
+      const beforeId = updatedStyle
+        ? getSlopeOverlayBeforeId(updatedStyle.layers)
+        : undefined;
+
+      this.map.addLayer(
+        {
+          id: "slope-terrain-overlay",
+          type: "raster",
+          source: sourceName,
+          paint: {
+            "raster-opacity": 0.3,
+          },
+        },
+        beforeId,
+      );
+    }
+
+    if (this.map.getLayer("hillshade")) {
+      this.map.setLayoutProperty(
+        "hillshade",
+        "visibility",
+        getHillshadeVisibility(activeOverlay),
+      );
+    }
+  };
+
+  private syncTracksToMap = () => {
+    const { removedIds, addedOrUpdated } = diffTracks(
+      this.activeTrackIds,
+      this.tracks,
+    );
+
+    for (const trackId of removedIds) {
+      const layerId = `track-line-${trackId}`;
+      const outlineLayerId = `track-line-outline-${trackId}`;
+      const sourceId = `track-${trackId}`;
+      if (this.map.getLayer(layerId)) {
+        this.map.removeLayer(layerId);
+      }
+      if (this.map.getLayer(outlineLayerId)) {
+        this.map.removeLayer(outlineLayerId);
+      }
+      if (this.map.getSource(sourceId)) {
+        this.map.removeSource(sourceId);
+      }
+    }
+
+    const beforeId = this.map.getLayer("other-ski-area-icons")
+      ? "other-ski-area-icons"
+      : undefined;
+
+    for (const track of addedOrUpdated) {
+      const sourceId = `track-${track.id}`;
+      const outlineLayerId = `track-line-outline-${track.id}`;
+      const layerId = `track-line-${track.id}`;
+      const featureData = createTrackGeoJSON(track);
+      const existingSource = this.map.getSource(sourceId) as
+        maplibregl.GeoJSONSource | undefined;
+
+      if (existingSource) {
+        existingSource.setData(featureData);
+        if (this.map.getLayer(layerId)) {
+          this.map.setPaintProperty(layerId, "line-color", track.color);
+        }
+      } else {
+        this.map.addSource(sourceId, {
+          type: "geojson",
+          data: featureData,
+        });
+      }
+
+      if (!this.map.getLayer(outlineLayerId)) {
+        this.map.addLayer(
+          createTrackOutlineLayer(track.id, sourceId),
+          beforeId,
+        );
+      }
+      if (!this.map.getLayer(layerId)) {
+        this.map.addLayer(
+          createTrackLineLayer(track.id, sourceId, track.color),
+          beforeId,
+        );
+      }
+    }
+
+    this.activeTrackIds = new Set(this.tracks.map((track) => track.id));
+  };
 
   private waitForMapLoaded = (closure: () => void) => {
     if (this.loaded) {
@@ -367,71 +654,39 @@ export class Map {
     this.map.setStyle(MAP_STYLE_URLS[style], {
       transformStyle: (_, newStyle) => {
         const unitSystem = getUnitSystem_NonReactive();
+        this.currentUnitSystem = unitSystem;
+        this.baseLayerMetadata = extractBaseLayerMetadata(newStyle.layers);
+        this.baseHillshadeExaggeration = {};
 
-        // Define layer visibility rules
-        const getLayerVisibility = (
-          layerId: string,
-        ): "visible" | "none" | null => {
-          // Unit-based layers
-          if (layerId.endsWith("-metric"))
-            return unitSystem === "metric" ? "visible" : "none";
-          if (layerId.endsWith("-imperial"))
-            return unitSystem === "imperial" ? "visible" : "none";
+        const visibilityOptions = this.getVisibilityOptions(unitSystem);
+        const filterRules = getFilterRules(this.currentFilters);
 
-          // Building layers based on terrain mode
-          if (layerId === "building-3d")
-            return this.terrainEnabled ? "visible" : "none";
-          if (layerId === "building-top")
-            return this.terrainEnabled ? "none" : "visible";
+        // Apply visibility and filter rules to layers
+        const updatedLayers = newStyle.layers.map((layer, index) => {
+          const meta = this.baseLayerMetadata[index];
+          const baseVisibility = getBaseLayerVisibility(
+            layer.id,
+            visibilityOptions,
+          );
+          let updatedLayer: any = layer;
 
-          // Hide hillshade layer when slope terrain overlay is enabled (except avalanche slope classes)
-          if (layerId === "hillshade")
-            return isSlopeOverlay(this.currentSlopeOverlay) &&
-              this.currentSlopeOverlay !== MapStyleOverlay.AvalancheSlopeClasses
-              ? "none"
-              : "visible";
+          if (baseVisibility !== null) {
+            updatedLayer = {
+              ...layer,
+              layout: {
+                ...layer.layout,
+                visibility: baseVisibility,
+              },
+            };
+          }
 
-          // No visibility change needed
-          return null;
-        };
-
-        // Apply filter rules to layers
-        const applyFilters = (layers: any[]) => {
-          const filterRules = getFilterRules(this.currentFilters);
-
-          return layers.map((layer) => {
-            // Apply visibility rules first
-            const visibility = getLayerVisibility(layer.id);
-            let updatedLayer = layer;
-
-            if (visibility !== null) {
-              updatedLayer = {
-                ...layer,
-                layout: {
-                  ...layer.layout,
-                  visibility,
-                },
-              };
-            }
-
-            // Apply filter rules based on source-layer
-            const sourceLayer = layer["source-layer"];
-            let filterRule = null;
-            let mergeExistingFilter = true;
-
-            if (layer.id === "selected-run" || layer.id === "selected-lift") {
-              filterRule = filterRules.selected;
-              mergeExistingFilter = false; // Replace existing filter
-            } else if (sourceLayer === "skiareas") {
-              filterRule = filterRules.skiAreas;
-            } else if (sourceLayer === "runs") {
-              filterRule = filterRules.runs;
-            } else if (sourceLayer === "lifts") {
-              filterRule = filterRules.lifts;
-            }
-
-            // Apply filter rule
-            if (filterRule === "hidden") {
+          if (isFilterableLayer(meta)) {
+            const { filter, visibility } = computeLayerFilterUpdate(
+              meta,
+              filterRules,
+              visibilityOptions,
+            );
+            if (visibility === "none") {
               updatedLayer = {
                 ...updatedLayer,
                 layout: {
@@ -439,48 +694,34 @@ export class Map {
                   visibility: "none",
                 },
               };
-            } else if (
-              filterRule &&
-              filterRule !== true &&
-              Array.isArray(filterRule)
-            ) {
-              // Combine with existing filter if present
-              const existingFilter = layer.filter;
-              const newFilter =
-                existingFilter && mergeExistingFilter
-                  ? ["all", existingFilter, filterRule]
-                  : filterRule;
-
+            }
+            if (filter !== null && filter !== meta.filter) {
               updatedLayer = {
                 ...updatedLayer,
-                filter: newFilter,
+                filter,
               };
             }
+          }
 
-            // Apply hillshade exaggeration multiplier
-            if (updatedLayer.type === "hillshade") {
-              const baseExaggeration =
-                updatedLayer.paint?.["hillshade-exaggeration"] ?? 0.5;
-              this.baseHillshadeExaggeration[updatedLayer.id] =
-                baseExaggeration;
-              updatedLayer = {
-                ...updatedLayer,
-                paint: {
-                  ...updatedLayer.paint,
-                  "hillshade-exaggeration": Math.min(
-                    0.7,
-                    baseExaggeration * Math.sqrt(this.terrainExaggeration),
-                  ),
-                },
-              };
-            }
+          // Apply hillshade exaggeration multiplier
+          if (updatedLayer.type === "hillshade") {
+            const baseExaggeration =
+              updatedLayer.paint?.["hillshade-exaggeration"] ?? 0.5;
+            this.baseHillshadeExaggeration[updatedLayer.id] = baseExaggeration;
+            updatedLayer = {
+              ...updatedLayer,
+              paint: {
+                ...updatedLayer.paint,
+                "hillshade-exaggeration": Math.min(
+                  0.7,
+                  baseExaggeration * Math.sqrt(this.terrainExaggeration),
+                ),
+              },
+            };
+          }
 
-            return updatedLayer;
-          });
-        };
-
-        // Apply visibility and filter rules to layers
-        const updatedLayers = applyFilters(newStyle.layers);
+          return updatedLayer;
+        });
 
         // Handle 3D terrain for all styles
         let baseStyle = {
@@ -519,25 +760,6 @@ export class Map {
         }
 
         if (style == MapStyle.Terrain) {
-          // Apply contour layers to new style
-          // Create contour tiles with current unit system
-          const contourTiles = [
-            this.demSource.contourProtocolUrl({
-              multiplier: this.getContourMultiplier(unitSystem),
-              thresholds: {
-                11: [200, 1000],
-                12: [100, 500],
-                // ideally this would be a higher zoom like 14-15 but the terrain tiles are only available globally up to zoom 13
-                13: [10, 100],
-              },
-              // Reduces the amount of tiles that need to be loaded and rendered.
-              overzoom: 1,
-              contourLayer: "contours",
-              elevationKey: "ele",
-              levelKey: "level",
-            }),
-          ];
-
           // Hillshade is defined as a separate source than the 3d terrain (see https://github.com/maplibre/maplibre-gl-js/issues/2035 for details)
           if (
             baseStyle.sources.hillshade &&
@@ -556,80 +778,32 @@ export class Map {
               ...baseStyle.sources,
               contours: {
                 type: "vector" as const,
-                tiles: contourTiles,
+                tiles: this.getContourTiles(unitSystem),
                 maxzoom: 16,
               },
             },
             layers: [
               ...baseStyle.layers,
-              {
-                id: "contour-lines",
-                type: "line" as const,
-                source: "contours",
-                "source-layer": "contours",
-                paint: {
-                  "line-color": "rgba(0,0,0, 10%)",
-                  "line-width": [
-                    "match",
-                    ["get", "level"],
-                    1,
-                    1,
-                    0.5,
-                  ] as maplibregl.ExpressionSpecification,
-                },
-              },
-              {
-                id: "contour-labels",
-                type: "symbol" as const,
-                source: "contours",
-                "source-layer": "contours",
-                filter: [
-                  ">",
-                  ["get", "level"],
-                  0,
-                ] as maplibregl.ExpressionSpecification,
-                paint: {
-                  "text-halo-color": "white",
-                  "text-halo-width": 1,
-                },
-                layout: {
-                  "symbol-spacing": 200,
-                  "symbol-placement": "line" as const,
-                  "text-anchor": "center" as const,
-                  "text-size": 10,
-                  "text-field": this.getContourTextFieldExpression(unitSystem),
-                  "text-font": ["Noto Sans Regular"],
-                },
-              },
+              this.getContourLinesLayer(),
+              this.getContourLabelsLayer(unitSystem),
             ],
           };
         }
 
         // Add slope terrain overlay if enabled
-        if (
-          isSlopeOverlay(this.currentSlopeOverlay) &&
-          this.slopeRenderer?.checkSupport()
-        ) {
+        const activeOverlay = isSlopeOverlay(this.currentSlopeOverlay)
+          ? this.currentSlopeOverlay
+          : null;
+        if (activeOverlay && this.slopeRenderer?.checkSupport()) {
           this.slopeRenderer.registerSlopeProtocol();
           // Add slope terrain source with style parameter
-          const sourceName = `slope-terrain-${this.currentSlopeOverlay}`;
+          const sourceName = getSlopeOverlaySourceId(activeOverlay);
           if (!baseStyle.sources[sourceName]) {
-            // Include date in URL for SunExposure style to enable proper caching
-            let tileUrl = `slope-terrain://${this.currentSlopeOverlay}`;
-            if (
-              this.currentSlopeOverlay === MapStyleOverlay.SunExposure &&
-              this.slopeRenderer.sunExposureDate
-            ) {
-              const date = this.slopeRenderer.sunExposureDate;
-              const dayOfYear =
-                Math.floor(
-                  (date.getTime() -
-                    new Date(date.getFullYear(), 0, 1).getTime()) /
-                    (1000 * 60 * 60 * 24),
-                ) + 1;
-              tileUrl += `/${dayOfYear}`;
-            }
-            tileUrl += `/${this.demSource.sharedDemProtocolUrl}`;
+            const tileUrl = getSlopeOverlayTileUrl(
+              activeOverlay,
+              this.demSource.sharedDemProtocolUrl,
+              this.slopeRenderer.sunExposureDate,
+            );
 
             baseStyle.sources[sourceName] = {
               type: "raster",
@@ -640,7 +814,7 @@ export class Map {
             };
           }
 
-          // Add slope terrain layer after the park layer
+          // Add slope terrain layer after the park or satellite layer
           const baseIndex = baseStyle.layers.findIndex(
             (layer) => layer.id === "park" || layer.id === "satellite",
           );
@@ -659,23 +833,11 @@ export class Map {
         // Add track layers
         this.tracks.forEach((track) => {
           const sourceId = `track-${track.id}`;
-          const outlineLayerId = `track-line-outline-${track.id}`;
-          const layerId = `track-line-${track.id}`;
 
           // Add track source
           baseStyle.sources[sourceId] = {
             type: "geojson",
-            data: {
-              type: "Feature",
-              properties: {
-                name: track.name,
-                color: track.color,
-              },
-              geometry: {
-                type: "LineString",
-                coordinates: track.coordinates,
-              },
-            },
+            data: createTrackGeoJSON(track),
           };
 
           // Add track layers before other-ski-area-icons
@@ -686,37 +848,20 @@ export class Map {
             baseIndex >= 0 ? baseIndex : baseStyle.layers.length;
 
           // Add white outline layer (wider, underneath)
-          baseStyle.layers.splice(insertIndex, 0, {
-            id: outlineLayerId,
-            type: "line",
-            source: sourceId,
-            paint: {
-              "line-color": "#ffffff",
-              "line-width": 6,
-              "line-opacity": 0.9,
-            },
-            layout: {
-              "line-join": "round",
-              "line-cap": "round",
-            },
-          });
+          baseStyle.layers.splice(
+            insertIndex,
+            0,
+            createTrackOutlineLayer(track.id, sourceId),
+          );
 
           // Add colored line layer (on top)
-          baseStyle.layers.splice(insertIndex + 1, 0, {
-            id: layerId,
-            type: "line",
-            source: sourceId,
-            paint: {
-              "line-color": track.color,
-              "line-width": 3,
-              "line-opacity": 1,
-            },
-            layout: {
-              "line-join": "round",
-              "line-cap": "round",
-            },
-          });
+          baseStyle.layers.splice(
+            insertIndex + 1,
+            0,
+            createTrackLineLayer(track.id, sourceId, track.color),
+          );
         });
+        this.activeTrackIds = new Set(this.tracks.map((track) => track.id));
 
         return baseStyle;
       },
@@ -725,11 +870,11 @@ export class Map {
 
   private setFiltersUnthrottled = (filters: MapFilters) => {
     this.currentFilters = filters;
+    if (this.currentStyle === null) {
+      return;
+    }
     this.waitForMapLoaded(() => {
-      // Refresh the style to apply filters instead of using filterManager for layer updates
-      if (this.currentStyle !== null) {
-        this.setStyle(this.currentStyle);
-      }
+      this.applyFiltersToMap();
       this.updateVisibleSkiAreasCountUnthrottled();
     });
   };
@@ -850,9 +995,8 @@ export class Map {
             renderer.registerSlopeProtocol();
             this.currentSlopeOverlay = overlay;
 
-            // Refresh the style to add the slope terrain layer
             if (this.currentStyle !== null) {
-              this.setStyle(this.currentStyle);
+              this.syncSlopeOverlayToMap();
             }
           });
         })
@@ -872,9 +1016,8 @@ export class Map {
 
       this.currentSlopeOverlay = overlay;
 
-      // Refresh the style to remove the slope terrain layer
       if (this.currentStyle !== null) {
-        this.setStyle(this.currentStyle);
+        this.syncSlopeOverlayToMap();
       }
     });
   };
@@ -891,23 +1034,26 @@ export class Map {
     this.sunExposureDate = date;
     if (this.slopeRenderer) {
       this.slopeRenderer.sunExposureDate = date;
-      // If sun exposure overlay is active, refresh the style
       if (
         this.currentSlopeOverlay === MapStyleOverlay.SunExposure &&
         this.currentStyle !== null
       ) {
-        this.setStyle(this.currentStyle);
+        this.waitForMapLoaded(() => {
+          if (this.currentSlopeOverlay === MapStyleOverlay.SunExposure) {
+            this.syncSlopeOverlayToMap();
+          }
+        });
       }
     }
   };
 
   setTracks = (tracks: Track[]) => {
     this.tracks = tracks;
+    if (this.currentStyle === null) {
+      return;
+    }
     this.waitForMapLoaded(() => {
-      // Trigger style refresh to update track layers
-      if (this.currentStyle !== null) {
-        this.setStyle(this.currentStyle);
-      }
+      this.syncTracksToMap();
     });
   };
 
