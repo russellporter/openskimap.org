@@ -173,6 +173,7 @@ export function WeatherPanel({
   const toggleSize = () => setSheet(compact ? "standard" : "compact");
   const [infoOpen, setInfoOpen] = useState(false);
   const [thresholdsOpen, setThresholdsOpen] = useState(false);
+  const [panelWidth, setPanelWidth] = useState(0);
 
   const panelRef = useRef<HTMLElement>(null);
   // Keep map controls and the point inspector clear of the live legend.
@@ -181,6 +182,7 @@ export function WeatherPanel({
     const root = document.documentElement;
     const observer = new ResizeObserver(() => {
       root.style.setProperty("--snowcast-height", panel.offsetHeight + "px");
+      setPanelWidth(panel.offsetWidth);
     });
     observer.observe(panel);
     return () => {
@@ -188,7 +190,8 @@ export function WeatherPanel({
       root.style.removeProperty("--snowcast-height");
     };
   }, []);
-  const layersRef = useRef<HTMLFieldSetElement | null>(null);
+  const isNarrow = panelWidth > 0 && panelWidth < 480;
+  const layersRef = useRef<HTMLDivElement | null>(null);
   const classesRef = useRef<HTMLUListElement | null>(null);
   const dragStartY = useRef<number | null>(null);
   const draggedRef = useRef(false);
@@ -213,11 +216,17 @@ export function WeatherPanel({
     if (!box || box.scrollWidth <= box.clientWidth) return;
     const activeEl = box.querySelector<HTMLElement>('[aria-checked="true"]');
     if (!activeEl) return;
+    const reduced = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
     box.scrollTo({
-      left: activeEl.offsetLeft - (box.clientWidth - activeEl.offsetWidth) / 2,
-      behavior: "smooth",
+      left: Math.max(
+        0,
+        activeEl.offsetLeft - (box.clientWidth - activeEl.offsetWidth) / 2,
+      ),
+      behavior: reduced ? "auto" : "smooth",
     });
-  }, [activeLayerKey]);
+  }, [activeLayerKey, compact]);
 
   // Scroll hovered class into view on horizontal mobile strip
   useEffect(() => {
@@ -226,9 +235,12 @@ export function WeatherPanel({
       return;
     const onEl = list.querySelector<HTMLElement>("li.on");
     if (!onEl) return;
+    const reduced = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
     list.scrollTo({
-      left: onEl.offsetLeft - list.offsetLeft - 24,
-      behavior: "smooth",
+      left: Math.max(0, onEl.offsetLeft - 24),
+      behavior: reduced ? "auto" : "smooth",
     });
   }, [hoverByte, activeLayerKey]);
 
@@ -361,9 +373,16 @@ export function WeatherPanel({
     const hi = spec.max ?? spec.stops[spec.stops.length - 1][0];
     const denom = hi - lo || 1;
     const at = (v: number) => (100 * (v - lo)) / denom;
+    const topExtra = isNarrow && spec.top ? 4 : 0;
+    const minGap = (isNarrow ? 15 : 7) + topExtra;
+    const endGap = (isNarrow ? 24 : 11) + topExtra;
     const shown = [spec.stops[0][0], hi];
     for (const [v] of spec.stops.slice(1, -1)) {
-      if (shown.every((s) => Math.abs(at(s) - at(v)) >= 7)) {
+      const pos = at(v);
+      if (
+        Math.abs(pos - at(hi)) >= endGap &&
+        shown.every((s) => Math.abs(at(s) - pos) >= minGap)
+      ) {
         shown.push(v);
       }
     }
@@ -377,7 +396,7 @@ export function WeatherPanel({
           : ""
       }`,
     }));
-  }, [spec]);
+  }, [spec, isNarrow]);
 
   // Hover readout (uses valueOf from ./data)
   const hoverReadout = useMemo(() => {
@@ -471,7 +490,13 @@ export function WeatherPanel({
 
   const handleGripClick = () => {
     if (!draggedRef.current) {
-      toggleSize();
+      setSheet((prev) =>
+        prev === "expanded"
+          ? "standard"
+          : prev === "compact"
+            ? "standard"
+            : "compact",
+      );
     }
     draggedRef.current = false;
   };
@@ -633,11 +658,16 @@ export function WeatherPanel({
           className="sc-grip"
           aria-expanded={!compact}
           aria-label={
-            compact ? "Expand Snowcast panel" : "Collapse Snowcast panel"
+            compact
+              ? "Expand Snowcast panel"
+              : sheetOpen
+                ? "Collapse Snowcast details"
+                : "Minimize Snowcast panel"
           }
           onPointerDown={handleGripPointerDown}
           onPointerMove={handleGripPointerMove}
           onPointerUp={handleGripPointerUp}
+          onPointerCancel={handleGripPointerUp}
           onClick={handleGripClick}
         />
 
@@ -659,7 +689,7 @@ export function WeatherPanel({
                 className="sc-pill-btn sc-current"
                 onClick={toggleSize}
               >
-                {SHORT_LABELS[layer] ?? spec.title}
+                {SHORT_LABELS[activeLayerKey] ?? spec?.title ?? layer}
               </button>
             ) : (
               REGIONS.length > 0 && (
@@ -811,7 +841,7 @@ export function WeatherPanel({
         )}
 
         {/* Ten-layer picker */}
-        <fieldset
+        <div
           ref={layersRef}
           className="sc-layers"
           role="radiogroup"
@@ -825,8 +855,12 @@ export function WeatherPanel({
             if (!step) return;
             event.preventDefault();
             const items = event.currentTarget.querySelectorAll("button");
-            const index = layerEntries.findIndex(([key]) => key === layer);
-            const next = (index + step + items.length) % items.length;
+            if (items.length === 0) return;
+            const index = layerEntries.findIndex(
+              ([key]) => key === activeLayerKey,
+            );
+            const next =
+              ((index < 0 ? 0 : index) + step + items.length) % items.length;
             items[next].focus();
             onLayer(layerEntries[next][0]);
           }}
@@ -860,7 +894,7 @@ export function WeatherPanel({
               </button>
             );
           })}
-        </fieldset>
+        </div>
 
         {/* Legend with hover indicator */}
         {spec && (
@@ -1042,7 +1076,9 @@ export function WeatherPanel({
 
             <div className="sc-scrubber">
               <div className="sc-scrubber-in sc-cap">
-                {nowPct >= 20 && <span className="sc-cap-past">Past</span>}
+                {nowPct >= (isNarrow ? 26 : 20) && (
+                  <span className="sc-cap-past">Past</span>
+                )}
                 <button
                   type="button"
                   className={`sc-now-btn${nowPct > 88 ? " at-end" : nowPct < 12 ? " at-start" : ""}`}
@@ -1055,9 +1091,11 @@ export function WeatherPanel({
                 >
                   {nowLabel}
                 </button>
-                {aheadCount > 0 && nowPct <= 74 && (
+                {aheadCount > 0 && nowPct <= (isNarrow ? 68 : 74) && (
                   <span className="sc-cap-fc">
-                    {outlookIdx >= 1 ? "Forecast · Outlook" : "Forecast"}
+                    {outlookIdx >= 1 && (!isNarrow || nowPct <= 54)
+                      ? "Forecast · Outlook"
+                      : "Forecast"}
                   </span>
                 )}
               </div>
