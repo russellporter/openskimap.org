@@ -123,6 +123,9 @@ export default class StateReducer implements EventBus {
 
       if (this._state.selectedObject?.id === id) {
         const selectedObject = this._state.selectedObject;
+        const shouldUpdateSelectedObjectFilter =
+          selectedObject.showInfo &&
+          feature.properties.id !== this._state.mapFilters.selectedObjectID;
         this.update({
           selectedObject: {
             ...selectedObject,
@@ -133,7 +136,7 @@ export default class StateReducer implements EventBus {
                 }
               : undefined,
           },
-          ...(selectedObject.showInfo && {
+          ...(shouldUpdateSelectedObjectFilter && {
             mapFilters: {
               ...this._state.mapFilters,
               selectedObjectID: feature.properties.id,
