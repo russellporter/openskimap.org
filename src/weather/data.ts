@@ -262,50 +262,152 @@ interface ValueTile {
   data: Uint8Array;
 }
 
-const MAX_VALUE_CACHE_ENTRIES = 320;
-const valueCache = new Map<string, Promise<ValueTile>>();
+interface ValueCacheEntry {
+  promise: Promise<ValueTile>;
+  bytes: number;
+}
 
-function loadValues(url: string): Promise<ValueTile> {
+const DEFAULT_VALUE_CACHE_MAX_BYTES = 20 * 1024 * 1024;
+export const HARD_VALUE_CACHE_MAX_BYTES = 64 * 1024 * 1024;
+const VALUE_CACHE_HEADROOM_TILES = 64;
+const DEFAULT_CHART_LAYER_COUNT = 5;
+
+const valueCache = new Map<string, ValueCacheEntry>();
+let valueCacheBytes = 0;
+let valueCacheMaxBytes = DEFAULT_VALUE_CACHE_MAX_BYTES;
+let budgetManifestKey: string | null = null;
+
+let scratchCanvas: HTMLCanvasElement | null = null;
+let scratchCtx: CanvasRenderingContext2D | null = null;
+
+function getScratchContext(
+  width: number,
+  height: number,
+): CanvasRenderingContext2D {
+  if (!scratchCanvas) {
+    scratchCanvas = document.createElement("canvas");
+  }
+  const resized =
+    scratchCanvas.width !== width || scratchCanvas.height !== height;
+  if (resized) {
+    scratchCanvas.width = width;
+    scratchCanvas.height = height;
+  }
+  if (!scratchCtx) {
+    scratchCtx = scratchCanvas.getContext("2d", { willReadFrequently: true });
+    if (!scratchCtx) {
+      throw new Error("Could not create 2D canvas context for value tile");
+    }
+  }
+  if (!resized) {
+    scratchCtx.clearRect(0, 0, width, height);
+  }
+  return scratchCtx;
+}
+
+function evictValueCacheIfNeeded(protectedUrl?: string): void {
+  if (valueCacheBytes <= valueCacheMaxBytes) return;
+  for (const [key, entry] of valueCache) {
+    if (valueCacheBytes <= valueCacheMaxBytes) break;
+    if (key === protectedUrl) continue;
+    valueCache.delete(key);
+    valueCacheBytes = Math.max(0, valueCacheBytes - entry.bytes);
+  }
+}
+
+export function ensureValueCacheBudget(
+  manifest: Manifest,
+  layerCount: number = DEFAULT_CHART_LAYER_COUNT,
+): number {
+  const tileSize = manifest.map_tiles?.size || 256;
+  const tileBytes = Math.max(1, tileSize * tileSize);
+  const workingSetTiles =
+    Math.max(manifest.frames.length, 1) * Math.max(layerCount, 1) +
+    VALUE_CACHE_HEADROOM_TILES;
+  const desiredBytes = Math.min(
+    HARD_VALUE_CACHE_MAX_BYTES,
+    Math.max(DEFAULT_VALUE_CACHE_MAX_BYTES, workingSetTiles * tileBytes),
+  );
+  const nextManifestKey = `${manifest.run}:${manifest.frames.length}:${tileSize}`;
+  if (budgetManifestKey === nextManifestKey) {
+    valueCacheMaxBytes = Math.max(valueCacheMaxBytes, desiredBytes);
+  } else {
+    budgetManifestKey = nextManifestKey;
+    valueCacheMaxBytes = desiredBytes;
+  }
+  evictValueCacheIfNeeded();
+  return valueCacheMaxBytes;
+}
+
+export function getValueCacheStats(): {
+  entries: number;
+  bytes: number;
+  maxBytes: number;
+} {
+  return {
+    entries: valueCache.size,
+    bytes: valueCacheBytes,
+    maxBytes: valueCacheMaxBytes,
+  };
+}
+
+export function clearValueCache(): void {
+  valueCache.clear();
+  valueCacheBytes = 0;
+  valueCacheMaxBytes = DEFAULT_VALUE_CACHE_MAX_BYTES;
+  budgetManifestKey = null;
+  scratchCanvas = null;
+  scratchCtx = null;
+}
+
+function loadValues(url: string, estimatedBytes: number): Promise<ValueTile> {
   const existing = valueCache.get(url);
   if (existing) {
     valueCache.delete(url);
     valueCache.set(url, existing);
-    return existing;
+    return existing.promise;
   }
+
+  const entry: ValueCacheEntry = {
+    promise: Promise.resolve() as unknown as Promise<ValueTile>,
+    bytes: Math.max(1, estimatedBytes),
+  };
 
   const promise = (async (): Promise<ValueTile> => {
     const img = new Image();
     img.crossOrigin = "anonymous";
     img.src = url;
     await img.decode();
-    const canvas = document.createElement("canvas");
-    canvas.width = img.width;
-    canvas.height = img.height;
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    if (!ctx) {
-      throw new Error("Could not create 2D canvas context for value tile");
-    }
+    const ctx = getScratchContext(img.width, img.height);
     ctx.drawImage(img, 0, 0);
-    const rgba = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-    const data = new Uint8Array(canvas.width * canvas.height);
+    const rgba = ctx.getImageData(0, 0, img.width, img.height).data;
+    const data = new Uint8Array(img.width * img.height);
     for (let i = 0; i < data.length; i++) {
       data[i] = rgba[4 * i];
     }
-    return { width: canvas.width, height: canvas.height, data };
+    const tile: ValueTile = { width: img.width, height: img.height, data };
+    if (valueCache.get(url) === entry) {
+      valueCacheBytes = Math.max(
+        0,
+        valueCacheBytes - entry.bytes + data.byteLength,
+      );
+      entry.bytes = data.byteLength;
+      evictValueCacheIfNeeded(url);
+    }
+    return tile;
   })();
 
+  entry.promise = promise;
+
   promise.catch(() => {
-    if (valueCache.get(url) === promise) {
+    if (valueCache.get(url) === entry) {
       valueCache.delete(url);
+      valueCacheBytes = Math.max(0, valueCacheBytes - entry.bytes);
     }
   });
-  valueCache.set(url, promise);
-  if (valueCache.size > MAX_VALUE_CACHE_ENTRIES) {
-    const oldest = valueCache.keys().next().value;
-    if (oldest !== undefined) {
-      valueCache.delete(oldest);
-    }
-  }
+  valueCache.set(url, entry);
+  valueCacheBytes += entry.bytes;
+  evictValueCacheIfNeeded(url);
   return promise;
 }
 
@@ -321,6 +423,8 @@ export async function byteAt(
   const tiles = manifest.map_tiles;
   if (!tiles?.values) return null;
 
+  ensureValueCacheBudget(manifest);
+
   const size = tiles.size;
   const world = size * 2 ** tiles.maxzoom;
   const sin = Math.sin((lat * Math.PI) / 180);
@@ -335,7 +439,7 @@ export async function byteAt(
     .replace(/\{y\}/g, String(tileY));
 
   try {
-    const tile = await loadValues(url);
+    const tile = await loadValues(url, size * size);
     const px = ((x % size) + size) % size;
     const py = ((y % size) + size) % size;
     return tile.data[py * tile.width + px];
