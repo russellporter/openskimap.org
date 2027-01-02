@@ -23,6 +23,7 @@
   --sc-sab: env(safe-area-inset-bottom, 0px);
   --sc-sal: env(safe-area-inset-left, 0px);
   --sc-sar: env(safe-area-inset-right, 0px);
+  --sc-thumb: 22px;
 
   position: fixed;
   left: 50%;
@@ -72,6 +73,13 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.sc-card > * {
+  flex-shrink: 0;
 }
 
 /* Mobile grip handle (hidden on desktop) */
@@ -706,7 +714,7 @@
 
 .sc-scrubber-in {
   position: relative;
-  margin: 0 11px;
+  margin: 0 calc(var(--sc-thumb) / 2);
 }
 
 .sc-cap {
@@ -722,13 +730,13 @@
 .sc-cap-past {
   position: absolute;
   top: 3px;
-  left: -11px;
+  left: calc(var(--sc-thumb) / -2);
 }
 
 .sc-cap-fc {
   position: absolute;
   top: 3px;
-  right: -11px;
+  right: calc(var(--sc-thumb) / -2);
   color: var(--sc-fc);
 }
 
@@ -757,11 +765,11 @@
 }
 
 .sc-now-btn.at-end {
-  transform: translateX(calc(-100% + 11px));
+  transform: translateX(calc(-100% + var(--sc-thumb) / 2));
 }
 
 .sc-now-btn.at-start {
-  transform: translateX(-11px);
+  transform: translateX(calc(var(--sc-thumb) / -2));
 }
 
 .sc-now-btn[aria-pressed="true"] {
@@ -777,8 +785,8 @@
 
 .sc-rail {
   position: absolute;
-  left: 11px;
-  right: 11px;
+  left: calc(var(--sc-thumb) / 2);
+  right: calc(var(--sc-thumb) / 2);
   top: 50%;
   height: 7px;
   margin-top: -3.5px;
@@ -805,8 +813,8 @@
 
 .sc-ticks {
   position: absolute;
-  left: 11px;
-  right: 11px;
+  left: calc(var(--sc-thumb) / 2);
+  right: calc(var(--sc-thumb) / 2);
   top: 0;
   bottom: 0;
   pointer-events: none;
@@ -859,9 +867,9 @@
 
 .sc-range::-webkit-slider-thumb {
   -webkit-appearance: none;
-  width: 22px;
-  height: 22px;
-  margin-top: 2px;
+  width: var(--sc-thumb);
+  height: var(--sc-thumb);
+  margin-top: calc((26px - var(--sc-thumb)) / 2);
   border-radius: 50%;
   background: var(--sc-accent);
   border: 3px solid #ffffff;
@@ -869,8 +877,9 @@
 }
 
 .sc-range::-moz-range-thumb {
-  width: 16px;
-  height: 16px;
+  box-sizing: border-box;
+  width: var(--sc-thumb);
+  height: var(--sc-thumb);
   border-radius: 50%;
   background: var(--sc-accent);
   border: 3px solid #ffffff;
@@ -1203,6 +1212,7 @@
 /* Mobile collapsible bottom sheet */
 @media (max-width: 720px) {
   .sc-panel {
+    --sc-thumb: 26px;
     left: 0;
     right: 0;
     bottom: 0;
@@ -1256,6 +1266,17 @@
     gap: 6px;
   }
 
+  .sc-pill-btn {
+    height: 34px;
+    min-width: 34px;
+    justify-content: center;
+  }
+
+  .sc-icon-btn {
+    width: 34px;
+    height: 34px;
+  }
+
   .sc-brand-text {
     display: none;
   }
@@ -1275,12 +1296,19 @@
 
   /* Horizontal chip strip for 10 layers on mobile */
   .sc-layers {
+    position: relative;
     display: flex;
     gap: 6px;
+    min-width: 0;
     overflow-x: auto;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-x pan-y;
     scrollbar-width: none;
-    margin: 0 -12px;
-    padding: 2px 12px;
+    margin: 0 calc(-1 * max(12px, var(--sc-sar))) 0
+      calc(-1 * max(12px, var(--sc-sal)));
+    padding: 2px max(12px, var(--sc-sar)) 2px max(12px, var(--sc-sal));
+    scroll-padding-inline: max(12px, var(--sc-sal)) max(12px, var(--sc-sar));
   }
 
   .sc-layers::-webkit-scrollbar {
@@ -1289,7 +1317,7 @@
 
   .sc-layer-btn {
     flex: none;
-    height: 32px;
+    height: 34px;
     padding: 0 11px;
     border-radius: 999px;
     border: 1px solid var(--sc-line);
@@ -1308,11 +1336,18 @@
 
   /* Compact single-row classes when collapsed, 2-col grid when expanded */
   .sc-panel:not(.sheet-open) .sc-classes {
+    position: relative;
     flex-wrap: nowrap;
+    min-width: 0;
     overflow-x: auto;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-x pan-y;
     scrollbar-width: none;
     gap: 6px;
-    padding-bottom: 2px;
+    margin: 0 calc(-1 * max(12px, var(--sc-sar))) 0
+      calc(-1 * max(12px, var(--sc-sal)));
+    padding: 0 max(12px, var(--sc-sar)) 2px max(12px, var(--sc-sal));
   }
 
   .sc-panel:not(.sheet-open) .sc-classes::-webkit-scrollbar {
@@ -1369,10 +1404,12 @@
     height: 32px;
   }
 
+  .sc-range::-moz-range-track {
+    height: 32px;
+  }
+
   .sc-range::-webkit-slider-thumb {
-    width: 26px;
-    height: 26px;
-    margin-top: 3px;
+    margin-top: calc((32px - var(--sc-thumb)) / 2);
   }
 
   /* Hide footer & inline details when mobile sheet is collapsed */
@@ -1386,13 +1423,20 @@
   .sc-region-select {
     display: block;
     max-width: 100%;
-    height: 32px;
+    height: 34px;
+    font-size: 13px;
   }
   .sc-pill-count {
     display: none;
   }
   .sc-info-drawer {
-    max-height: 80dvh;
+    max-height: 82dvh;
+    border-radius: 18px 18px 0 0;
+    border-left: 0;
+    border-right: 0;
+    border-bottom: 0;
+    padding: 14px max(16px, var(--sc-sar)) max(16px, var(--sc-sab))
+      max(16px, var(--sc-sal));
   }
   #map .maplibregl-ctrl-bottom-left,
   #map .maplibregl-ctrl-bottom-right {
@@ -1402,13 +1446,6 @@
 
 .sc-panel:has(.sc-info-drawer) {
   z-index: 20;
-}
-.sc-card {
-  max-height: calc(100dvh - 48px);
-  overflow-y: auto;
-}
-.sc-card > * {
-  flex-shrink: 0;
 }
 @media (max-height: 530px) {
   .sc-panel .sc-card {

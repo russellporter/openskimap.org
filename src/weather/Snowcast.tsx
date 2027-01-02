@@ -299,7 +299,8 @@ export default function Snowcast({
           bottom: 50,
           left: "50%",
           transform: "translateX(-50%)",
-          zIndex: 5,
+          maxWidth: "calc(100vw - 24px)",
+          zIndex: 10,
         }}
       >
         {error ? (

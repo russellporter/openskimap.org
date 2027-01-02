@@ -17,6 +17,7 @@ export interface WeatherLegendProps {
   isStaleNow: boolean;
   nowFrameAgeMs: number;
   isWaiting: boolean;
+  isNarrow?: boolean;
 }
 
 export function WeatherLegend({
@@ -28,6 +29,7 @@ export function WeatherLegend({
   isStaleNow,
   nowFrameAgeMs,
   isWaiting,
+  isNarrow = false,
 }: WeatherLegendProps) {
   const hoverByte = useSyncExternalStore(
     hoverStore.subscribe,
@@ -44,9 +46,12 @@ export function WeatherLegend({
       return;
     const onEl = list.querySelector<HTMLElement>("li.on");
     if (!onEl) return;
+    const reduced = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
     list.scrollTo({
-      left: onEl.offsetLeft - list.offsetLeft - 24,
-      behavior: "smooth",
+      left: Math.max(0, onEl.offsetLeft - 24),
+      behavior: reduced ? "auto" : "smooth",
     });
   }, [hoverByte, layer]);
 
@@ -57,9 +62,16 @@ export function WeatherLegend({
     const hi = spec.max ?? spec.stops[spec.stops.length - 1][0];
     const denom = hi - lo || 1;
     const at = (v: number) => (100 * (v - lo)) / denom;
+    const topExtra = isNarrow && spec.top ? 4 : 0;
+    const minGap = (isNarrow ? 15 : 7) + topExtra;
+    const endGap = (isNarrow ? 24 : 11) + topExtra;
     const shown = [spec.stops[0][0], hi];
     for (const [v] of spec.stops.slice(1, -1)) {
-      if (shown.every((s) => Math.abs(at(s) - at(v)) >= 7)) {
+      const pos = at(v);
+      if (
+        Math.abs(pos - at(hi)) >= endGap &&
+        shown.every((s) => Math.abs(at(s) - pos) >= minGap)
+      ) {
         shown.push(v);
       }
     }
@@ -73,7 +85,7 @@ export function WeatherLegend({
           : ""
       }`,
     }));
-  }, [spec]);
+  }, [spec, isNarrow]);
 
   const rampBackground = useMemo(() => rampCss(spec), [spec]);
 

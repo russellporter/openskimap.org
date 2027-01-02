@@ -372,7 +372,11 @@ export function WeatherInspector({
 
   const handleChartPointerMove = React.useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
-      if ((e.buttons & 1) === 0) return;
+      if (
+        !e.currentTarget.hasPointerCapture(e.pointerId) &&
+        (e.buttons & 1) === 0
+      )
+        return;
       scrubFromClientX(e.currentTarget, e.clientX);
     },
     [scrubFromClientX],
